@@ -1,0 +1,9 @@
+node_modules/
+dist/
+*.log
+.DS_Store
+_selftest.mjs
+/tmp/
+# Never commit real keys or exported data
+extent-export.json
+.env

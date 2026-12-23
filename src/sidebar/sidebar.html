@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Extent</title>
+    <link rel="stylesheet" href="sidebar.css" />
+  </head>
+  <body data-theme="system">
+    <div class="app">
+      <header class="bar">
+        <div class="brand">
+          <span class="dot"></span>
+          <span>Extent</span>
+        </div>
+        <div class="bar-actions">
+          <select id="projectSelect" title="Active project" aria-label="Active project"></select>
+          <button id="newProjectBtn" class="icon" title="New project" aria-label="New project">＋</button>
+          <button id="settingsBtn" class="icon" title="Settings" aria-label="Settings">⚙</button>
+          <button id="closeBtn" class="icon" title="Close" aria-label="Close">✕</button>
+        </div>
+      </header>
+
+      <div class="context-bar">
+        <label class="toggle">
+          <input type="checkbox" id="attachPage" />
+          <span>Use this page as context</span>
+        </label>
+        <span id="pageHint" class="hint"></span>
+      </div>
+
+      <main id="messages" class="messages" aria-live="polite"></main>
+
+      <footer class="composer">
+        <div id="status" class="status"></div>
+        <div class="input-row">
+          <textarea
+            id="input"
+            rows="1"
+            placeholder="Ask Extent…  (Enter to send, Shift+Enter for a new line)"
+          ></textarea>
+          <button id="sendBtn" class="send" title="Send">Send</button>
+        </div>
+        <div class="meta" id="meta"></div>
+      </footer>
+    </div>
+    <script type="module" src="sidebar.js"></script>
+  </body>
+</html>
