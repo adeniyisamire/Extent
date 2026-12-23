@@ -19,21 +19,27 @@ const up = await getSettings();
 assert.equal(up.providers.openai.model, DEFAULT_SETTINGS.providers.openai.model);
 assert.equal(up.providers.openai.apiKey, 'keep');
 
+// Streamed replies, split mid-line to test buffering.
+const sse = (...o) => o.map((x) => `event: x\ndata: ${JSON.stringify(x)}\n\n`).join('');
 const replies = {
-  openai: { choices: [{ message: { content: 'hi' } }] }, anthropic: { content: [{ type: 'text', text: 'hi' }] },
-  gemini: { candidates: [{ content: { parts: [{ text: 'hi' }] } }] }, ollama: { message: { content: 'hi' } },
+  openai: sse({ choices: [{ delta: { content: 'h' } }] }, { choices: [{ delta: { content: 'i' } }] }) + 'data: [DONE]\n\n',
+  anthropic: sse({ type: 'message_start', message: {} }, { delta: { type: 'text_delta', text: 'h' } }, { delta: { text: 'i' } }, { type: 'message_stop' }),
+  gemini: sse({ candidates: [{ content: { parts: [{ text: 'hmm', thought: true }, { text: 'h' }] } }] }, { candidates: [{ content: { parts: [{ text: 'i' }] } }] }),
+  ollama: '{"message":{"content":"h"}}\n{"message":{"content":"i"}}\n{"done":true}',
 };
+const body = (t) => new Response(new ReadableStream({ start(c) { const e = new TextEncoder(); for (let i = 0; i < t.length; i += 7) c.enqueue(e.encode(t.slice(i, i + 7))); c.close(); } }));
 const image = 'data:image/jpeg;base64,QUJD';
 for (const [id, mod] of Object.entries(PROVIDERS)) {
-  let sent;
-  globalThis.fetch = async (url, init) => { sent = { url, body: init.body }; return new Response(JSON.stringify(replies[id])); };
+  let sent; const seen = [];
+  globalThis.fetch = async (url, init) => { sent = { url, body: init.body }; return body(replies[id]); };
   const config = { ...DEFAULT_SETTINGS.providers[id], apiKey: 'SECRET' };
-  assert.equal((await mod.chat({ config, messages: [{ role: 'system', content: 's' }, { role: 'user', content: 'q', image }] })).text, 'hi');
+  assert.equal((await mod.chat({ config, messages: [{ role: 'system', content: 's' }, { role: 'user', content: 'q', image }], onToken: (t) => seen.push(t) })).text, 'hi');
+  assert.deepEqual(seen, ['h', 'i'], id + ' streams');
   assert(sent.body.includes('QUJD'), id + ' sends the image');
   assert(!sent.url.includes('SECRET') && !sent.body.includes('SECRET'), id + ' keeps the key in headers');
 }
 settings.providers.openai.enabled = settings.providers.ollama.enabled = true;
-globalThis.fetch = async (url) => url.includes('openai') ? new Response('{"error":{"message":"down"}}', { status: 503 }) : new Response(JSON.stringify(replies.ollama));
+globalThis.fetch = async (url) => url.includes('openai') ? new Response('{"error":{"message":"down"}}', { status: 503 }) : body(replies.ollama);
 const r = await runChat({ settings, messages: [{ role: 'user', content: 'q' }] });
 assert.deepEqual([r.provider, r.fellBack], ['ollama', true]);
 

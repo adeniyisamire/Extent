@@ -7,6 +7,7 @@ import { chromium } from 'playwright';
 const ext = path.resolve(import.meta.dirname, '..');
 const shots = process.env.SHOTS;
 const calls = [];
+let hungUp = false;
 const server = http.createServer((req, res) => {
   let b = '';
   req.on('data', (d) => (b += d)).on('end', () => {
@@ -14,7 +15,11 @@ const server = http.createServer((req, res) => {
     if (req.url === '/api/chat') {
       const body = JSON.parse(b); calls.push(body);
       const q = body.messages.at(-1).content;
-      return res.end(JSON.stringify({ message: { content: q.includes('Rewrite the text') ? 'BETTER TEXT' : q.includes("Write what") ? 'DRAFTED TEXT' : 'MOCK ANSWER' } }));
+      const reply = q.includes('Rewrite the text') ? 'BETTER TEXT' : q.includes('Write what') ? 'DRAFTED TEXT' : 'MOCK ANSWER';
+      const [one, two] = reply.split(/(?<= )/);
+      const line = (t) => JSON.stringify({ message: { content: t } }) + '\n';
+      if (q === 'long') { const t = setInterval(() => res.write(line('blah ')), 50); return res.on('close', () => { clearInterval(t); hungUp = true; }); }
+      return void setTimeout(() => { res.write(line(one)); setTimeout(() => res.end(line(two)), 400); }, q === 'slow' ? 40000 : 0);
     }
     // Strict CSP, like many real sites.
     res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self'; require-trusted-types-for 'script'");
@@ -38,16 +43,24 @@ try {
   const errors = [];
   ctx.on('weberror', (e) => errors.push(e.error().message));
 
+  const early = await ctx.newPage();
+  await early.close();
+
   const opt = await ctx.newPage();
   await opt.goto(`chrome-extension://${id}/src/options/options.html`);
   const box = opt.locator('.provider[data-id=ollama]');
   await box.locator('.p-enabled').check();
   await box.locator('.p-endpoint').fill(base);
-  await box.locator('.p-model').fill('mock');
-  await box.getByText('Test and load').click();
-  await box.getByText('Connected. mock is available').waitFor();
-  await opt.selectOption('#activeProvider', 'ollama');
-  await opt.click('#saveBtn');
+  await box.getByText('Test and save').click();
+  await box.getByText('Connected and saved. Using mock.').waitFor();
+  assert.equal(await opt.inputValue('#activeProvider'), 'ollama');
+  const oa = opt.locator('.provider[data-id=openai]');
+  await oa.locator('.p-enabled').check();
+  await oa.getByText('needs a key').waitFor();
+  await oa.getByText('Test and save').click();
+  await oa.getByText('Paste your OpenAI key first').waitFor();
+  if (shots) await opt.screenshot({ path: `${shots}/options2.png`, fullPage: true });
+  await oa.locator('.p-enabled').uncheck();
   if (shots) await opt.screenshot({ path: `${shots}/options.png` });
   step('settings save, and the connection test works');
 
@@ -55,7 +68,7 @@ try {
   await page.goto(base);
   await page.waitForTimeout(500);
   if (shots) await page.screenshot({ path: `${shots}/dock.png` });
-  const X = 1165, EYE = 627, PEN = 665, HIDE = 696;
+  const X = 1161, EYE = 697, PEN = 641, HIDE = 597;
 
   // Rewrite inside a textarea
   await page.click('#t'); await page.keyboard.press('Control+A'); await page.locator('#t').dispatchEvent('mouseup');
@@ -64,7 +77,7 @@ try {
   const r = await page.locator('#t').boundingBox();
   await page.mouse.click(r.x + 100, r.y + r.height + 28);
   await until(() => calls.length === 1, 'rewrite call');
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(800);
   if (shots) await page.screenshot({ path: `${shots}/card.png` });
   assert(calls[0].messages.at(-1).content.includes('pls fix this bad sentence'));
   // The main button is the card's bottom-right one; find it by probing upward.
@@ -77,11 +90,11 @@ try {
   await page.mouse.click(X, PEN);
   await page.keyboard.type('a short note');
   await page.waitForTimeout(100);
-  for (let y = 700; y > 500 && calls.length < 2; y -= 10) { await page.mouse.click(1090, y); await page.waitForTimeout(60); }
+  for (let y = 770; y > 560 && calls.length < 2; y -= 10) { await page.mouse.click(1080, y); await page.waitForTimeout(60); }
   await until(() => calls.length === 2, 'write call');
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(800);
   if (shots) await page.screenshot({ path: `${shots}/write.png` });
-  for (let y = 704; y > 640 && !(await page.innerText('#ce')).includes('DRAFTED'); y -= 8) await page.mouse.click(1100, y);
+  for (let y = 760; y > 690 && !(await page.innerText('#ce')).includes('DRAFTED'); y -= 8) await page.mouse.click(1085, y);
   assert.match(await page.innerText('#ce'), /editable words hereDRAFTED TEXT/);
   step('writer inserts a draft into the box you were in');
 
@@ -108,6 +121,18 @@ try {
   await side.getByText('MOCK ANSWER').waitFor();
   if (shots) await page.screenshot({ path: `${shots}/sidebar.png` });
   step('projects: create, set goal and notes, and the AI receives them');
+  await side.fill('#input', 'long'); await side.press('#input', 'Enter');
+  await side.getByText('blah blah').waitFor();
+  await side.click('#sendBtn');
+  await until(() => hungUp, 'stop reaches the provider');
+  assert.equal(await side.innerText('#sendBtn'), 'Send');
+  step('answers stream in, and Stop works');
+  if (process.env.SLOW) {
+    await side.fill('#input', 'slow'); await side.press('#input', 'Enter');
+    await side.getByText('MOCK ANSWER').nth(1).waitFor({ timeout: 60000 });
+    step('a model that takes 40 seconds to start still answers');
+  }
+  const n = calls.length;
   await side.click('#closeBtn');
 
   // Isolation: page script can't press the buttons; content scripts can't read keys.
@@ -119,9 +144,9 @@ try {
   assert.equal(blocked, 'blocked');
   step('API keys are unreachable from web pages');
 
-  await page.mouse.click(X, HIDE); await page.waitForTimeout(200); await page.reload(); await page.waitForTimeout(400);
+  await page.mouse.move(X, EYE); await page.mouse.click(X, HIDE); await page.waitForTimeout(200); await page.reload(); await page.waitForTimeout(400);
   await page.mouse.click(X, EYE); await page.waitForTimeout(500);
-  assert.equal(calls.length, 4);
+  assert.equal(calls.length, n);
   step('icons can be hidden per site');
   await sw.evaluate(() => chrome.storage.local.remove('extent.dockHiddenHosts'));
 
@@ -130,7 +155,7 @@ try {
   await sw.evaluate(async (url) => { const [tab] = await chrome.tabs.query({ url: url + '/*' }); chrome.action.onClicked.dispatch?.(tab); }, base);
   await page.waitForTimeout(400);
   assert(!page.frames().some((f) => f.url().includes('sidebar.html')));
-  assert.equal(calls.length, 4);
+  assert.equal(calls.length, n);
   step('switched off on quiz pages');
   assert.deepEqual(errors, []);
   step('no page errors');

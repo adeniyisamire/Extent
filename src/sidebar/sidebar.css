@@ -5,9 +5,9 @@
   --text: #16181d;
   --muted: #6b7280;
   --border: #e2e5ea;
-  --accent: #4f46e5;
+  --accent: #1d5fe0;
   --accent-contrast: #ffffff;
-  --user-bubble: #4f46e5;
+  --user-bubble: #1d5fe0;
   --user-text: #ffffff;
   --ai-bubble: #f1f2f5;
   --ai-text: #16181d;
@@ -23,9 +23,9 @@ body[data-theme="dark"] {
   --text: #e8eaed;
   --muted: #9aa1ad;
   --border: #2c3038;
-  --accent: #818cf8;
+  --accent: #8db4ff;
   --accent-contrast: #15171c;
-  --user-bubble: #4f46e5;
+  --user-bubble: #1d5fe0;
   --user-text: #ffffff;
   --ai-bubble: #23262e;
   --ai-text: #e8eaed;
@@ -35,7 +35,7 @@ body[data-theme="dark"] {
 @media (prefers-color-scheme: dark) {
   body[data-theme="system"] {
     --bg: #15171c; --panel: #1c1f26; --panel-2: #23262e; --text: #e8eaed;
-    --muted: #9aa1ad; --border: #2c3038; --accent: #818cf8; --accent-contrast: #15171c;
+    --muted: #9aa1ad; --border: #2c3038; --accent: #8db4ff; --accent-contrast: #15171c;
     --ai-bubble: #23262e; --ai-text: #e8eaed; --danger: #f87171;
   }
 }
@@ -125,3 +125,16 @@ body {
 .pf-row { display: flex; justify-content: flex-end; gap: 8px; }
 .plain { border: 1px solid var(--border); background: none; color: var(--text); border-radius: 10px; padding: 9px 14px; cursor: pointer; }
 .dot { box-shadow: none; }
+.dots { display: inline-flex; gap: 3px; }
+.dots i { width: 9px; height: 9px; border-radius: 50%; background: #1d5fe0; }
+.dots i:first-child { background: #ffcb1f; }
+.dots i:nth-child(2) { background: #15803d; }
+.icon svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.meta, .status, .hint { font-size: 12px; }
+.starters { display: flex; flex-direction: column; gap: 8px; margin: auto 0; }
+.starters p { color: var(--muted); margin: 0 0 4px; line-height: 1.5; }
+.starters button { text-align: left; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); color: var(--text); font: inherit; cursor: pointer; }
+.starters button:hover { background: var(--panel); }
+.copy { align-self: flex-start; margin-top: -6px; border: 0; background: none; color: var(--muted); font-size: 12px; cursor: pointer; padding: 2px 4px; }
+.copy:hover { color: var(--text); }
+button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

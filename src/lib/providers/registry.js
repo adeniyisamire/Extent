@@ -26,11 +26,11 @@ export function listProviders() {
  *
  * @returns {Promise<{text:string, provider:string, model:string, fellBack:boolean}>}
  */
-export async function runChat({ settings, messages, signal }) {
+export async function runChat({ settings, messages, signal, onToken }) {
   const order = buildOrder(settings);
   if (order.length === 0) {
     throw new Error(
-      'No AI provider is configured. Open Settings and enable a provider with a valid key.'
+      'No AI provider is ready yet. Open Settings, turn one on, add its key and test it.'
     );
   }
 
@@ -39,16 +39,17 @@ export async function runChat({ settings, messages, signal }) {
     const id = order[i];
     const mod = PROVIDERS[id];
     const config = settings.providers[id];
+    let started = false;
     try {
-      const { text } = await mod.chat({ config, messages, signal });
+      const { text } = await mod.chat({ config, messages, signal, onToken: (t) => { started = true; onToken?.(t); } });
       return { text, provider: id, model: config.model, fellBack: i > 0 };
     } catch (err) {
-      if (err?.name === 'AbortError') throw err;
-      errors.push(`${id}: ${err.message}`);
+      if (err?.name === 'AbortError' || started) throw err; // don't mix two answers
+      errors.push(err.message);
       // try next in fallback order
     }
   }
-  throw new Error('All providers failed →\n' + errors.join('\n'));
+  throw new Error(errors.length === 1 ? errors[0] : 'None of your providers worked:\n' + errors.join('\n'));
 }
 
 function buildOrder(settings) {

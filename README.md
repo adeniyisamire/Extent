@@ -1,10 +1,10 @@
-# Extent — AI Assistant (Chrome / Edge, Manifest V3)
+# Extent: AI Assistant for Chrome
 
 A persistent, context-aware AI assistant that lives in your browser: a floating
 sidebar, project memory, page-context awareness, and a pluggable multi-provider
 backend (OpenAI, Anthropic, Google Gemini, or a local Ollama model).
 
-> **v0.2.** Everything under *Working now* is covered by an automated test that
+> **v0.3.** Everything under *Working now* is covered by an automated test that
 > loads the extension in Chromium with a mock AI. It has not been tested against
 > the live OpenAI, Anthropic or Gemini services, or in Edge.
 
@@ -14,21 +14,21 @@ proctoring software or managed-device rules.
 
 ## Working now
 
-- **Icons on the page**: open the chat, read my screen, write something. Hide them
-  per site with the small ×, or everywhere in Settings.
+- **Three circles on every page**: yellow writes, green reads your screen, blue opens the
+  chat. Hover for a small × that hides them on that site, or turn them off in Settings.
 - **Read my screen**: sends the page text and a screenshot of the visible tab, and
   answers. Needs a model that can see images.
 - **Writing tools**: select text for Explain, Rewrite, Shorten or Fix, then Replace
-  or Copy. The pen icon writes from a description and inserts it at your cursor.
+  or Copy. The yellow circle writes from a description and inserts it at your cursor.
 - **Sidebar chat** (toolbar icon or **Alt+Shift+A**) with a separate conversation,
-  goal and notes for each project.
+  goal and notes for each project. Answers appear word by word and can be stopped.
 - **Four AI providers** with automatic fallback: OpenAI, Anthropic, Gemini, Ollama.
 
 ## Not done yet
 
 - Gmail, Instagram, Outlook, Drive, calendars, GitHub and the other accounts.
 - Background tasks, daily summaries and reminders.
-- Word-by-word streaming, sync between devices, Firefox.
+- Sync between devices, Firefox.
 - Text boxes inside embedded frames, and canvas editors such as Google Docs:
   use Copy there instead of Replace.
 

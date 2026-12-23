@@ -44,14 +44,41 @@ function sendToWorker(message) {
   return chrome.runtime.sendMessage(message).catch((e) => ({ ok: false, error: e.message }));
 }
 
+const STARTERS = [
+  ['Summarize this page', 'Summarize this page in a few short points.'],
+  ['Explain it simply', 'Explain what this page says in simple words.'],
+  ['What should I do next?', 'Based on this page and my project, what should I do next?'],
+];
+
+/** Send a chat request; onToken gets text as it arrives. Returns the result and a stop(). */
+function startChat(payload, onToken) {
+  const port = chrome.runtime.connect({ name: 'chat' });
+  let text = '', finish;
+  const result = new Promise((r) => (finish = r));
+  port.onMessage.addListener((m) => {
+    if (m.token) { text += m.token; onToken(text); return; }
+    finish(m.done ? { ok: true, ...m } : { ok: false, error: m.error, text });
+    port.disconnect();
+  });
+  port.onDisconnect.addListener(() => finish({ ok: false, error: 'The connection was interrupted. Try again.', text }));
+  port.postMessage(payload);
+  return { result, stop: () => { finish({ ok: Boolean(text), stopped: true, text, error: 'Stopped.' }); port.disconnect(); } };
+}
+
 // ---- Rendering ------------------------------------------------------------
 function render() {
   els.messages.innerHTML = '';
   if (state.history.length === 0) {
     const d = document.createElement('div');
-    d.className = 'empty';
-    d.textContent =
-      'Ask anything. Tick “Read page text” or “See my screen” to let Extent look at the page. Pick or create a project to keep context separate.';
+    d.className = 'starters';
+    const p = document.createElement('p');
+    p.textContent = 'Ask anything, or start with this page:';
+    d.append(p, ...STARTERS.map(([label, prompt]) => {
+      const b = document.createElement('button');
+      b.textContent = label;
+      b.addEventListener('click', () => { els.attachPage.checked = true; els.input.value = prompt; send(); });
+      return b;
+    }));
     els.messages.appendChild(d);
     return;
   }
@@ -60,6 +87,15 @@ function render() {
     div.className = 'msg ' + (m.role === 'user' ? 'user' : m.role === 'assistant' ? 'ai' : 'error');
     div.textContent = m.content;
     els.messages.appendChild(div);
+    if (m.role === 'assistant') {
+      const c = document.createElement('button');
+      c.className = 'copy';
+      c.textContent = 'Copy';
+      c.addEventListener('click', async () => {
+        try { await navigator.clipboard.writeText(m.content); c.textContent = 'Copied'; } catch { c.textContent = "Couldn't copy"; }
+      });
+      els.messages.appendChild(c);
+    }
   }
   els.messages.scrollTop = els.messages.scrollHeight;
 }
@@ -132,12 +168,15 @@ async function submitProject(e) {
 }
 
 // ---- Sending --------------------------------------------------------------
+let stopChat = null;
 async function send() {
   const text = els.input.value.trim();
   if (!text || state.busy) return;
   state.busy = true;
   els.projectSelect.disabled = els.newProject.disabled = true; // the reply belongs to this project
-  els.send.disabled = true;
+  els.send.textContent = 'Stop';
+  let stopped = false;
+  stopChat = () => (stopped = true);
   els.input.value = '';
   autoGrow();
 
@@ -165,7 +204,6 @@ async function send() {
   showTyping(true);
 
   const payload = {
-    type: 'CHAT',
     project: activeProject(),
     pageContext,
     image,
@@ -175,14 +213,27 @@ async function send() {
       .map((m) => ({ role: m.role, content: m.content })),
   };
 
-  const res = await sendToWorker(payload);
+  let res = { ok: false, error: 'Stopped.' };
+  if (!stopped) {
+    const chat = startChat(payload, (text) => {
+      const box = $('__typing');
+      if (!box) return;
+      const atEnd = els.messages.scrollHeight - els.messages.scrollTop - els.messages.clientHeight < 60;
+      box.textContent = text;
+      els.status.textContent = '';
+      if (atEnd) els.messages.scrollTop = els.messages.scrollHeight;
+    });
+    stopChat = chat.stop;
+    res = await chat.result;
+  }
+  if (!res.ok && res.text) state.history.push({ role: 'assistant', content: res.text, ts: Date.now() }); // keep a partial answer
   showTyping(false);
   els.status.textContent = '';
 
   if (res?.ok) {
     state.history.push({ role: 'assistant', content: res.text, ts: Date.now() });
     els.meta.textContent =
-      `${res.provider} · ${res.model}` + (res.fellBack ? ' · (fell back from your primary provider)' : '');
+      res.stopped ? 'Stopped' : `${res.model}` + (res.fellBack ? ' (your main provider failed, so this one answered)' : '');
   } else {
     state.history.push({
       role: 'error',
@@ -196,7 +247,8 @@ async function send() {
 
   state.busy = false;
   els.projectSelect.disabled = els.newProject.disabled = false;
-  els.send.disabled = false;
+  els.send.textContent = 'Send';
+  stopChat = null;
   els.input.focus();
 }
 
@@ -219,13 +271,13 @@ async function applyTheme() {
   const anyEnabled = Object.entries(r?.settings?.providers || {})
     .some(([id, p]) => p.enabled && (p.hasKey || !needsKey[id]));
   if (!anyEnabled) {
-    els.status.textContent = 'No provider configured yet — open Settings (⚙) to add one.';
+    els.status.textContent = 'No AI connected yet. Open Settings to add one.';
   }
 }
 
 // ---- Wire up --------------------------------------------------------------
 function bind() {
-  els.send.addEventListener('click', send);
+  els.send.addEventListener('click', () => (state.busy ? stopChat?.() : send()));
   els.input.addEventListener('input', autoGrow);
   els.input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey) {

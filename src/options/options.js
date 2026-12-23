@@ -12,7 +12,6 @@ import {
   exportAll,
 } from '../common/storage.js';
 import { PROVIDERS, listProviders } from '../lib/providers/registry.js';
-import { listAll as listConnectors } from '../lib/connectors/registry.js';
 
 const $ = (id) => document.getElementById(id);
 let settings = null;
@@ -29,7 +28,6 @@ async function load() {
   buildActiveProvider();
   buildProviders();
   renderProjects();
-  renderConnectors();
   bind();
 }
 
@@ -62,7 +60,7 @@ function buildProviders() {
         <input type="checkbox" class="p-enabled" ${cfg.enabled ? 'checked' : ''} />
         ${meta.label}
       </label>
-      <span class="badge ${cfg.enabled ? 'ok' : ''}">${cfg.enabled ? 'enabled' : 'off'}</span>`;
+      <span class="badge"></span>`;
 
     const body = document.createElement('div');
     body.className = 'provider-body';
@@ -87,37 +85,59 @@ function buildProviders() {
 
     const load = document.createElement('button');
     load.className = 'btn';
-    load.textContent = 'Test and load available models';
+    load.textContent = 'Test and save';
+    const result = document.createElement('p');
+    result.className = 'test-result';
+    result.setAttribute('role', 'status');
+    const say = (msg, bad) => { result.textContent = msg; result.classList.toggle('bad', Boolean(bad)); };
     load.addEventListener('click', async () => {
+      const key = body.querySelector('.p-key')?.value.trim() || cfg.apiKey;
+      if (meta.needsKey && !key) {
+        body.querySelector('.p-key').focus();
+        return say(`Paste your ${meta.label} key first. No key? Turn this one off.`, true);
+      }
       load.disabled = true;
-      load.textContent = 'Checking…';
+      say('Checking…');
       try {
-        const names = await PROVIDERS[id].listModels({
-          ...cfg,
-          apiKey: body.querySelector('.p-key')?.value.trim() || cfg.apiKey,
-          endpoint: body.querySelector('.p-endpoint')?.value.trim() || cfg.endpoint,
-        });
+        const names = await PROVIDERS[id].listModels({ ...cfg, apiKey: key, endpoint: body.querySelector('.p-endpoint')?.value.trim() || cfg.endpoint });
         body.querySelector('datalist').replaceChildren(...names.map((n) => new Option(n, n)));
-        const current = body.querySelector('.p-model').value;
-        load.textContent = names.includes(current)
-          ? `Connected. ${current} is available`
-          : `Connected, but ${current} isn't in your list. Pick one above`;
+        const model = body.querySelector('.p-model');
+        if (!names.length) {
+          say(id === 'ollama' ? 'Ollama is running but has no models. In Command Prompt run: ollama pull gemma3:4b' : 'Connected, but this account has no models.', true);
+        } else {
+          const full = names.find((n) => n === model.value.trim() || n === `${model.value.trim()}:latest`);
+          if (!full && id === 'ollama') model.value = names[0];
+          collect();
+          // If the first choice can't work yet, use the one that was just tested.
+          const first = settings.providers[settings.activeProvider];
+          if (!first.enabled || (metaById[settings.activeProvider].needsKey && !first.apiKey)) $('activeProvider').value = id;
+          collect();
+          await saveSettings(settings);
+          paint();
+          if (full || id === 'ollama') say(`Connected and saved. Using ${model.value}.`);
+          else say(`Connected and saved, but ${model.value} isn't on your account. Choose another in the Model box.`, true);
+        }
       } catch (e) {
-        load.textContent = e.message;
+        say(e.message, true);
       }
       load.disabled = false;
     });
-    body.appendChild(load);
+    body.append(load, result);
 
     box.appendChild(head);
     box.appendChild(body);
     root.appendChild(box);
 
-    head.querySelector('.p-enabled').addEventListener('change', (e) => {
-      box.classList.toggle('open', e.target.checked);
-      head.querySelector('.badge').textContent = e.target.checked ? 'enabled' : 'off';
-      head.querySelector('.badge').classList.toggle('ok', e.target.checked);
-    });
+    const paint = () => {
+      const isOn = head.querySelector('.p-enabled').checked;
+      const noKey = isOn && meta.needsKey && !cfg.apiKey;
+      box.classList.toggle('open', isOn);
+      const badge = head.querySelector('.badge');
+      badge.textContent = noKey ? 'needs a key' : isOn ? 'on' : 'off';
+      badge.className = 'badge' + (noKey ? ' warn' : isOn ? ' ok' : '');
+    };
+    head.querySelector('.p-enabled').addEventListener('change', paint);
+    paint();
   }
 }
 
@@ -156,18 +176,6 @@ function renderProjects() {
   }
 }
 
-function renderConnectors() {
-  const ul = $('connectorList');
-  ul.innerHTML = '';
-  for (const c of listConnectors()) {
-    const li = document.createElement('li');
-    const live = c.status === 'implemented';
-    li.innerHTML = `<span>${escapeHtml(c.label)} <span class="note">(${c.category})</span></span>
-      <span class="badge ${live ? 'ok' : ''}">${live ? 'connected' : 'planned'}</span>`;
-    ul.appendChild(li);
-  }
-}
-
 function collect() {
   settings.theme = $('theme').value;
   settings.showDock = $('showDock').checked;
@@ -197,8 +205,9 @@ function bind() {
     collect();
     await saveSettings(settings);
     const s = $('saveStatus');
-    s.textContent = 'Saved ✓';
-    setTimeout(() => (s.textContent = ''), 1800);
+    const missing = Object.entries(settings.providers).filter(([id, c]) => c.enabled && metaById[id].needsKey && !c.apiKey);
+    s.textContent = missing.length ? `Saved. Still needs a key: ${missing.map(([id]) => metaById[id].label).join(', ')}` : 'Saved';
+    setTimeout(() => (s.textContent = ''), 5000);
     buildProviders(); // refresh key placeholders
   });
 

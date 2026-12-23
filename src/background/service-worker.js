@@ -69,7 +69,7 @@ const PUBLIC = {
     if (m.task !== 'read-screen') throw new Error('Unknown task.');
     await chrome.storage.session.set({ [taskKey(tab.id)]: m.task });
   },
-  WRITE: async (m) => runChat({ settings: await getSettings(), messages: buildWriteMessages(m) }),
+  WRITE: async (m) => stayAwake(runChat({ settings: await getSettings(), messages: buildWriteMessages(m) })),
 };
 // Callable only from Extent's own pages (sidebar, settings).
 const PRIVATE = {
@@ -77,13 +77,36 @@ const PRIVATE = {
   GET_TAB_ID: async (_m, tab) => ({ tabId: tab?.id ?? null }),
   GET_PAGE_CONTEXT: async (_m, tab) => ({ context: await toTab(tab.id, { type: 'EXTRACT_CONTEXT' }) }),
   CAPTURE_SCREEN: async (_m, tab) => ({ image: await capture(tab) }),
-  CHAT: async (m) => {
-    const messages = [buildSystemMessage({ project: m.project, pageContext: m.pageContext }), ...(m.messages || [])];
-    if (m.image) messages[messages.length - 1] = { ...messages.at(-1), image: m.image };
-    return runChat({ settings: await getSettings(), messages });
-  },
 };
 const EXAM_EXEMPT = new Set(['GET_UI_PREFS', 'GET_SETTINGS_PUBLIC', 'GET_TAB_ID']);
+
+// Chrome stops an idle worker after 30 seconds; slow local models need longer.
+async function stayAwake(promise) {
+  const t = setInterval(() => chrome.runtime.getPlatformInfo(), 20000);
+  try { return await promise; } finally { clearInterval(t); }
+}
+
+// Sidebar chat: tokens stream back over a port. Closing the port stops the answer.
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== 'chat' || !port.sender.url?.startsWith(chrome.runtime.getURL(''))) return port.disconnect();
+  const abort = new AbortController();
+  let open = true;
+  port.onDisconnect.addListener(() => { open = false; abort.abort(); });
+  const post = (m) => open && port.postMessage(m);
+  port.onMessage.addListener(async (m) => {
+    try {
+      if (extentIsExamPage((await chrome.tabs.get(port.sender.tab.id)).url || '')) throw new Error(EXAM_MSG);
+      const messages = [buildSystemMessage({ project: m.project, pageContext: m.pageContext }), ...m.messages];
+      if (m.image) messages[messages.length - 1] = { ...messages.at(-1), image: m.image };
+      const r = await stayAwake(runChat({
+        settings: await getSettings(), messages, signal: abort.signal, onToken: (token) => post({ token }),
+      }));
+      post({ done: true, ...r });
+    } catch (e) {
+      post({ error: e?.message || String(e) });
+    }
+  });
+});
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   (async () => {
@@ -106,6 +129,10 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
   }
 });
 
-chrome.runtime.onInstalled.addListener(({ reason }) => {
+chrome.runtime.onInstalled.addListener(async ({ reason }) => {
   if (reason === 'install') chrome.runtime.openOptionsPage();
+  // Show up in tabs that were already open, so nobody has to refresh them.
+  for (const t of await chrome.tabs.query({ url: ['http://*/*', 'https://*/*'] })) {
+    if (!t.discarded) chrome.scripting.executeScript({ target: { tabId: t.id }, files: CONTENT_FILES }).catch(() => {});
+  }
 });

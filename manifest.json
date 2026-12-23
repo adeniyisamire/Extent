@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Extent — AI Assistant",
-  "version": "0.2.0",
-  "description": "Persistent, context-aware AI assistant with project memory and a pluggable multi-provider backend. Respects managed-device and exam-security restrictions.",
+  "name": "Extent: AI Assistant",
+  "version": "0.3.0",
+  "description": "Chat about any page, read your screen, and write or rewrite text, using the AI provider you choose.",
   "minimum_chrome_version": "114",
   "permissions": [
     "storage",

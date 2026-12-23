@@ -12,7 +12,7 @@
 
 - Page text is read when you send a message with *Read page text* ticked, and when you
   tick it (to show the page title). A screenshot is taken when you send with *See my
-  screen* ticked. The eye icon ticks both and sends.
+  screen* ticked. The green circle ticks both and sends.
 - Buttons on the page ignore clicks made by scripts, so a website can't press them.
 - Page text is marked as untrusted in the prompt. That lowers the risk of a page
   misleading the AI but doesn't remove it.

@@ -9,7 +9,7 @@
   <body data-theme="system">
     <div class="wrap">
       <header>
-        <h1><span class="dot"></span> Extent</h1>
+        <h1><span class="dots"><i></i><i></i><i></i></span> Extent</h1>
         <p class="sub">Settings &amp; configuration</p>
       </header>
 
@@ -35,30 +35,23 @@
           They are sent only to the provider they belong to. Anything you ask, plus any page text
           or screenshot you attach, goes to the provider that answers.
         </p>
+        <p class="note"><strong>You only need one.</strong> Turn it on, add its key and press the test button.</p>
         <label class="field">
-          <span>Primary provider</span>
+          <span>Use first</span>
           <select id="activeProvider"></select>
         </label>
-        <p class="note">If the primary fails or is unavailable, Extent automatically falls back to your other enabled providers.</p>
+        <p class="note">If that one fails, Extent tries the others you've turned on.</p>
         <div id="providers"></div>
       </section>
 
       <section class="card">
         <h2>Projects</h2>
-        <p class="note">Each project keeps its own conversation, goal and notes. Edit them with ✎ in the sidebar.</p>
+        <p class="note">Each project keeps its own conversation, goal and notes. Edit them with the pencil in the sidebar.</p>
         <div class="newproj">
           <input id="newProjectName" type="text" placeholder="New project name" />
           <button id="addProject" class="btn">Add</button>
         </div>
         <ul id="projectList" class="list"></ul>
-      </section>
-
-      <section class="card">
-        <h2>External integrations</h2>
-        <p class="note">
-          None of these work yet. Gmail and Instagram are next.
-        </p>
-        <ul id="connectorList" class="list"></ul>
       </section>
 
       <section class="card">

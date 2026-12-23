@@ -1,13 +1,14 @@
 // OpenAI Chat Completions.
-import { request } from './util.js';
+import { request, stream } from './util.js';
 export const meta = { id: 'openai', label: 'OpenAI', needsKey: true };
 const headers = (c) => ({ 'Content-Type': 'application/json', Authorization: `Bearer ${c.apiKey}` });
 
-export async function chat({ config, messages, signal }) {
-  const data = await request('OpenAI', 'https://api.openai.com/v1/chat/completions', {
+export async function chat({ config, messages, signal, onToken }) {
+  return stream('OpenAI', 'https://api.openai.com/v1/chat/completions', {
     method: 'POST', signal, headers: headers(config),
     body: JSON.stringify({
       model: config.model,
+      stream: true,
       messages: messages.map((m) => ({
         role: m.role,
         content: m.image
@@ -15,10 +16,7 @@ export async function chat({ config, messages, signal }) {
           : m.content,
       })),
     }),
-  });
-  const text = data?.choices?.[0]?.message?.content;
-  if (!text) throw new Error('OpenAI: empty response.');
-  return { text };
+  }, (j) => j.choices?.[0]?.delta?.content, onToken);
 }
 export async function listModels(config) {
   const d = await request('OpenAI', 'https://api.openai.com/v1/models', { headers: headers(config) });

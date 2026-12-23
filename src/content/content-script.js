@@ -2,12 +2,22 @@
 // toolbar and the writing card, and hosts the sidebar iframe.
 // It never sees API keys: storage is locked to trusted contexts by the worker.
 (() => {
-  if (globalThis.__extentLoaded) return; // may be injected twice
-  globalThis.__extentLoaded = true;
+  if (globalThis.__extent) return; // already running in this page
+  globalThis.__extent = true;
+
+  // After an update, copies in open tabs are cut off from the extension. The new
+  // copy announces itself, and any cut-off copy cleans up after itself.
+  const runtime = chrome.runtime;
+  const life = new AbortController();
+  const on = (target, type, fn, opts = {}) => target.addEventListener(type, fn, { ...opts, signal: life.signal });
+  document.dispatchEvent(new Event('extent-started'));
+  on(document, 'extent-started', () => { if (!runtime?.id) { life.abort(); host?.remove(); } });
 
   const isExam = () => globalThis.extentIsExamPage(location.href);
-  const ask = (msg) =>
-    chrome.runtime.sendMessage(msg).catch(() => ({ ok: false, error: 'Extent was updated. Reload this page.' }));
+  const ask = (msg) => (async () => {
+      try { return await chrome.runtime.sendMessage(msg); }
+      catch { return { ok: false, error: 'Extent was updated. Reload this page.' }; }
+    })();
 
   // ---- DOM helpers (no innerHTML, so strict page CSP / Trusted Types are fine)
   const ICONS = {
@@ -45,16 +55,24 @@
   const CSS = `
     :host{all:initial}
     *{box-sizing:border-box;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-    .root{--bg:#fff;--fg:#1c1f26;--mut:#5d6472;--line:#d9dde4;--hov:#eef0f4;--acc:#4338ca;--on:#fff;--err:#b42318}
-    @media(prefers-color-scheme:dark){.root{--bg:#1c1f26;--fg:#eceef2;--mut:#a3aab7;--line:#3a3f4a;--hov:#2a2e38;--acc:#a5b4fc;--on:#15171c;--err:#fda29b}}
+    .root{--bg:#fff;--fg:#1c1f26;--mut:#5d6472;--line:#d9dde4;--hov:#eef0f4;--acc:#1d5fe0;--on:#fff;--err:#b42318}
+    @media(prefers-color-scheme:dark){.root{--bg:#1c1f26;--fg:#eceef2;--mut:#a3aab7;--line:#3a3f4a;--hov:#2a2e38;--acc:#8db4ff;--on:#15171c;--err:#fda29b}}
     [hidden]{display:none!important}
     button{cursor:pointer;border:0;background:none;color:var(--fg);font-size:13px;border-radius:7px}
     button:hover{background:var(--hov)} button:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
     svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;display:block}
     .box{position:fixed;background:var(--bg);color:var(--fg);border:1px solid var(--line);box-shadow:0 4px 18px rgba(0,0,0,.18)}
-    .dock{right:12px;bottom:88px;border-radius:12px;padding:4px;display:flex;flex-direction:column;gap:2px}
-    .dock button{width:36px;height:36px;display:grid;place-items:center}
-    .dock .min{height:22px;color:var(--mut)} .dock .min svg{width:13px;height:13px}
+    .dock{position:fixed;right:16px;bottom:24px;display:flex;flex-direction:column;align-items:center;gap:10px}
+    .dock button{width:46px;height:46px;border-radius:50%;display:grid;place-items:center;box-shadow:0 2px 8px rgba(0,0,0,.28);transition:transform .12s ease}
+    .dock button:hover{transform:scale(1.08)} .dock svg{width:22px;height:22px}
+    .dock button:focus-visible{outline:3px solid var(--fg);outline-offset:2px}
+    .dock .yellow,.dock .yellow:hover{background:#ffcb1f;color:#2b2100}
+    .dock .green,.dock .green:hover{background:#15803d;color:#fff}
+    .dock .blue,.dock .blue:hover{background:#1d5fe0;color:#fff}
+    .dock .min,.dock .min:hover{width:22px;height:22px;background:var(--bg);color:var(--mut);opacity:0}
+    .dock:hover .min,.dock .min:focus-visible{opacity:1} .dock .min svg{width:11px;height:11px}
+    @media(hover:none){.dock .min{opacity:1}}
+    @media(prefers-reduced-motion:reduce){.dock button{transition:none}.dock button:hover{transform:none}}
     .bar{border-radius:10px;padding:3px;display:flex}
     .bar button{padding:7px 10px}
     .card{width:340px;max-width:calc(100vw - 24px);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:9px;font-size:14px}
@@ -83,11 +101,11 @@
     sheet.replaceSync(CSS);
     shadow.adoptedStyleSheets = [sheet];
     root = el('div', { className: 'root' });
-    dock = el('div', { className: 'box dock', hidden: true },
-      button('Open Extent', () => showSidebar(true), '', 'chat'),
-      button('Read my screen', () => runInSidebar('read-screen'), '', 'eye'),
-      button('Write something', openWriter, '', 'pen'),
-      button('Hide icons on this site', async () => { dock.hidden = true; prefs.showDock = false; await ask({ type: 'HIDE_DOCK_HERE' }); }, 'min', 'x'));
+    dock = el('div', { className: 'dock', hidden: true },
+      button('Hide icons on this site', async () => { dock.hidden = true; prefs.showDock = false; await ask({ type: 'HIDE_DOCK_HERE' }); }, 'min', 'x'),
+      button('Write something', openWriter, 'yellow', 'pen'),
+      button('Read my screen', () => runInSidebar('read-screen'), 'green', 'eye'),
+      button('Chat with Extent', () => showSidebar(true), 'blue', 'chat'));
     bar = el('div', { className: 'box bar', hidden: true });
     card = el('div', { className: 'box card', hidden: true });
     card.setAttribute('role', 'dialog');
@@ -117,7 +135,7 @@
     await ask({ type: 'QUEUE_TASK', task });
     showSidebar(true);
   }
-  window.addEventListener('message', (e) => {
+  on(window, 'message', (e) => {
     if (frame && e.source === frame.contentWindow && e.data?.__extent === 'close') showSidebar(false);
   });
 
@@ -199,7 +217,7 @@
     card.replaceChildren(el('div', { className: 'head' }, title, button('Close', closeCard, '', 'x')), ...body);
     card.hidden = false;
     if (rect) { card.style.right = card.style.bottom = 'auto'; place(card, rect, 340, 250); }
-    else Object.assign(card.style, { left: 'auto', top: 'auto', right: '64px', bottom: '88px' });
+    else Object.assign(card.style, { left: 'auto', top: 'auto', right: '76px', bottom: '24px' });
   }
   async function generate(req, out, row, target, putLabel) {
     const id = ++runId;
@@ -279,12 +297,12 @@
     if (bar && !prefs.showSelectionBar) bar.hidden = true;
   }
 
-  document.addEventListener('focusin', (e) => remember(e.target), true);
-  document.addEventListener('selectionchange', () => { if (document.activeElement !== host) remember(document.activeElement); });
-  document.addEventListener('mouseup', (e) => { if (e.target !== host) setTimeout(updateBar, 10); }, true);
-  document.addEventListener('keyup', (e) => { if (e.shiftKey || e.key === 'Shift' || (bar && !bar.hidden)) updateBar(); }, true);
-  document.addEventListener('scroll', () => { if (bar) bar.hidden = true; }, { capture: true, passive: true });
-  addEventListener('popstate', applyPrefs);
+  on(document, 'focusin', (e) => remember(e.target), true);
+  on(document, 'selectionchange', () => { if (document.activeElement !== host) remember(document.activeElement); });
+  on(document, 'mouseup', (e) => { if (e.target !== host) setTimeout(updateBar, 10); }, true);
+  on(document, 'keyup', (e) => { if (e.shiftKey || e.key === 'Shift' || (bar && !bar.hidden)) updateBar(); }, true);
+  on(document, 'scroll', () => { if (bar) bar.hidden = true; }, { capture: true, passive: true });
+  on(window, 'popstate', applyPrefs);
 
   ask({ type: 'GET_UI_PREFS' }).then((r) => { if (r?.ok) { prefs = r.prefs; applyPrefs(); } });
 })();
