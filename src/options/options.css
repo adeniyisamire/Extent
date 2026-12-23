@@ -55,3 +55,4 @@ select, input[type="text"], input[type="password"] {
 }
 .savebar #saveStatus { color: var(--muted); font-size: 13px; }
 .link { color: var(--accent); cursor: pointer; background: none; border: 0; font-size: 12px; }
+.provider input[type="checkbox"] { min-width: 0; margin: 0; }

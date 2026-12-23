@@ -4,41 +4,33 @@ A persistent, context-aware AI assistant that lives in your browser: a floating
 sidebar, project memory, page-context awareness, and a pluggable multi-provider
 backend (OpenAI, Anthropic, Google Gemini, or a local Ollama model).
 
-> **Scope honesty.** This is **v0.1 — a working foundation**, not the finished
-> six-phase product. What's listed under *Working now* actually runs. External
-> account integrations (Gmail, Outlook, Drive, GitHub, …) ship as a documented
-> **architecture**, not as fake "working" connectors — see *Integrations* below
-> for why, and how to add them.
+> **v0.2.** Everything under *Working now* is covered by an automated test that
+> loads the extension in Chromium with a mock AI. It has not been tested against
+> the live OpenAI, Anthropic or Gemini services, or in Edge.
 
-Extent **respects** LockDown Browser, exam-security software, and managed-device
-restrictions. It does not run on pages where extensions are blocked, and it makes
-no attempt to circumvent any of them.
-
----
+Extent switches itself off on known exam and quiz-attempt pages
+(`src/common/exam-guard.js`). It does not try to get around LockDown Browser,
+proctoring software or managed-device rules.
 
 ## Working now
 
-- **Floating sidebar** injected on demand (shadow-DOM isolated so page CSS can't
-  break it), toggled by the toolbar icon or **Alt+Shift+A**.
-- **Multi-provider backend** with automatic fallback: OpenAI, Anthropic, Gemini,
-  Ollama. Add another provider by dropping one file in `src/lib/providers/`.
-- **Project memory**: create projects, each with its own goal, notes, and a
-  persistent conversation. The active project's goal/notes are injected into every
-  request so you don't re-explain context.
-- **Page-context awareness**: tick *Use this page as context* and Extent reads the
-  current page (and your selection) to answer about it.
-- **Settings page**: configure providers/keys/models, theme (light/dark/system),
-  manage projects, export data, clear everything.
-- **Key safety**: keys live in `chrome.storage.local` (unreadable by web pages).
-  Only the background service worker reads them to call APIs; the sidebar receives
-  a key-redacted copy of settings.
+- **Icons on the page**: open the chat, read my screen, write something. Hide them
+  per site with the small ×, or everywhere in Settings.
+- **Read my screen**: sends the page text and a screenshot of the visible tab, and
+  answers. Needs a model that can see images.
+- **Writing tools**: select text for Explain, Rewrite, Shorten or Fix, then Replace
+  or Copy. The pen icon writes from a description and inserts it at your cursor.
+- **Sidebar chat** (toolbar icon or **Alt+Shift+A**) with a separate conversation,
+  goal and notes for each project.
+- **Four AI providers** with automatic fallback: OpenAI, Anthropic, Gemini, Ollama.
 
-## Not done yet (honest roadmap)
+## Not done yet
 
-- Live external-account connectors (architecture only — see *Integrations*).
-- Token streaming (responses arrive whole, not word-by-word).
-- Proactive suggestions, daily summaries, cross-tab compare (spec §4, §6).
-- Firefox port (MV3 differences), true cross-device sync.
+- Gmail, Instagram, Outlook, Drive, calendars, GitHub and the other accounts.
+- Background tasks, daily summaries and reminders.
+- Word-by-word streaming, sync between devices, Firefox.
+- Text boxes inside embedded frames, and canvas editors such as Google Docs:
+  use Copy there instead of Replace.
 
 ---
 
@@ -53,8 +45,7 @@ no attempt to circumvent any of them.
    (or enable Ollama for a local, keyless model).
 6. Press **Alt+Shift+A** on any normal web page to open the sidebar.
 
-No build step is required; it runs straight from source. (`esbuild` is used only
-for syntax/import validation during development.)
+No build step. To run the tests: `npm install && npx playwright install chromium && npm test`.
 
 ---
 
@@ -73,10 +64,6 @@ src/
     memory/context-builder.js    # turns project + page into the system prompt
     connectors/                  # external-integration interface + roadmap
 ```
-
-Message flow for a chat: **sidebar → service worker → provider API**. The sidebar
-never holds a key. Page context flows **sidebar → service worker → content script
-→ back**.
 
 See `src/lib/connectors/README.md` for the integration contract and
 `docs/SECURITY.md` for the key/permission model.
@@ -97,13 +84,11 @@ until it's been tested with a functioning connection.*
 
 ## Permissions & privacy
 
-- `storage` — projects, conversations, settings, keys (local only).
-- `activeTab` + `scripting` — read the current page **only when you ask it to**,
-  and inject the sidebar on toggle.
-- `host_permissions: <all_urls>` — so the sidebar can open on any normal site. No
-  page is read in the background; extraction happens only on your action.
-- Data stays on your machine. The only outbound calls are to the AI provider you
-  configured. Export redacts keys.
+- `<all_urls>`, `scripting`, `activeTab`: show the icons on any site, and read or
+  screenshot a page when you ask. Nothing is read in the background.
+- `storage`: projects, chats, settings and keys, on this computer only.
+- What you ask, plus any page text or screenshot you attach, goes to the AI provider
+  that answers. With fallback on, that can be any provider you enabled.
 
 ## License
 

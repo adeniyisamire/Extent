@@ -15,16 +15,31 @@
         </div>
         <div class="bar-actions">
           <select id="projectSelect" title="Active project" aria-label="Active project"></select>
+          <button id="editProjectBtn" class="icon" title="Edit project goal and notes" aria-label="Edit project goal and notes">✎</button>
           <button id="newProjectBtn" class="icon" title="New project" aria-label="New project">＋</button>
           <button id="settingsBtn" class="icon" title="Settings" aria-label="Settings">⚙</button>
           <button id="closeBtn" class="icon" title="Close" aria-label="Close">✕</button>
         </div>
       </header>
 
+      <form id="projectForm" class="project-form" hidden>
+        <input id="pfName" placeholder="Project name" aria-label="Project name" required maxlength="80" />
+        <input id="pfGoal" placeholder="Goal (optional)" aria-label="Goal" />
+        <textarea id="pfNotes" rows="3" placeholder="Notes the AI should always know (optional)" aria-label="Notes"></textarea>
+        <div class="pf-row">
+          <button type="button" id="pfCancel" class="plain">Cancel</button>
+          <button type="submit" class="send">Save project</button>
+        </div>
+      </form>
+
       <div class="context-bar">
         <label class="toggle">
           <input type="checkbox" id="attachPage" />
-          <span>Use this page as context</span>
+          <span>Read page text</span>
+        </label>
+        <label class="toggle">
+          <input type="checkbox" id="attachScreen" />
+          <span>See my screen</span>
         </label>
         <span id="pageHint" class="hint"></span>
       </div>

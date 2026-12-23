@@ -23,14 +23,17 @@
             <option value="dark">Dark</option>
           </select>
         </label>
+        <label class="field"><span>Show icons on web pages</span><input id="showDock" type="checkbox" /></label>
+        <label class="field"><span>Show writing tools when I select text</span><input id="showSelectionBar" type="checkbox" /></label>
+        <button id="unhideBtn" class="btn">Show icons again on sites where I hid them</button>
       </section>
 
       <section class="card">
         <h2>AI providers</h2>
         <p class="note">
           Keys are stored in <code>chrome.storage.local</code>, which web pages cannot read.
-          Only Extent's background service worker uses them to call the APIs — keys never
-          reach the pages you browse.
+          They are sent only to the provider they belong to. Anything you ask, plus any page text
+          or screenshot you attach, goes to the provider that answers.
         </p>
         <label class="field">
           <span>Primary provider</span>
@@ -42,7 +45,7 @@
 
       <section class="card">
         <h2>Projects</h2>
-        <p class="note">Each project keeps its own conversation and context.</p>
+        <p class="note">Each project keeps its own conversation, goal and notes. Edit them with ✎ in the sidebar.</p>
         <div class="newproj">
           <input id="newProjectName" type="text" placeholder="New project name" />
           <button id="addProject" class="btn">Add</button>
@@ -53,9 +56,7 @@
       <section class="card">
         <h2>External integrations</h2>
         <p class="note">
-          Connector architecture is in place; concrete integrations require an OAuth client
-          registered under your own provider account. Status below is honest — nothing is marked
-          working until it actually is.
+          None of these work yet. Gmail and Instagram are next.
         </p>
         <ul id="connectorList" class="list"></ul>
       </section>

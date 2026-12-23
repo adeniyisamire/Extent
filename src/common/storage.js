@@ -2,10 +2,9 @@
 //
 // All data lives in chrome.storage.local. Note on key safety:
 //   chrome.storage.local is NOT readable by arbitrary web-page scripts.
-//   Only extension contexts (service worker, sidebar, options) can read it.
-//   API keys therefore never touch the host page. The service worker is the
-//   ONLY context that reads keys to make network calls; the sidebar requests
-//   a key-stripped copy of settings via the GET_SETTINGS_PUBLIC message.
+//   The service worker also locks it (setAccessLevel) so content scripts can't
+//   read it either. The worker makes every chat call; the settings page reads
+//   keys to edit them and to list models; the sidebar gets a redacted copy.
 
 export const KEYS = {
   SETTINGS: 'extent.settings',
@@ -18,25 +17,26 @@ export const DEFAULT_SETTINGS = {
   theme: 'system', // 'system' | 'light' | 'dark'
   activeProvider: 'openai',
   fallbackOrder: ['openai', 'anthropic', 'gemini', 'ollama'],
-  proactive: false,
+  showDock: true, // on-page icons
+  showSelectionBar: true, // toolbar when text is selected
   providers: {
     openai: {
       enabled: false,
       apiKey: '',
-      model: 'gpt-4o-mini',
-      models: ['gpt-4o-mini', 'gpt-4o', 'o3-mini'],
+      model: 'gpt-5.6-terra',
+      models: ['gpt-5.6-terra', 'gpt-5.6-sol', 'gpt-5.6-luna'],
     },
     anthropic: {
       enabled: false,
       apiKey: '',
-      model: 'claude-3-5-sonnet-latest',
-      models: ['claude-3-5-sonnet-latest', 'claude-3-5-haiku-latest'],
+      model: 'claude-sonnet-5-6',
+      models: ['claude-sonnet-5-6', 'claude-opus-5-6', 'claude-haiku-5-5'],
     },
     gemini: {
       enabled: false,
       apiKey: '',
-      model: 'gemini-1.5-flash',
-      models: ['gemini-1.5-flash', 'gemini-1.5-pro'],
+      model: 'gemini-3.6-flash',
+      models: ['gemini-3.6-flash', 'gemini-3.5-flash-lite'],
     },
     ollama: {
       enabled: false,
@@ -46,6 +46,12 @@ export const DEFAULT_SETTINGS = {
     },
   },
 };
+
+// Defaults shipped in v0.1 that are out of date. Saved copies are upgraded.
+const OLD_MODELS = new Set([
+  'gpt-4o-mini', 'gpt-4o', 'o3-mini', 'claude-3-5-sonnet-latest', 'claude-3-5-haiku-latest',
+  'gemini-1.5-flash', 'gemini-1.5-pro',
+]);
 
 function deepMerge(base, override) {
   if (Array.isArray(base)) return override ?? base;
@@ -63,7 +69,12 @@ function deepMerge(base, override) {
 
 export async function getSettings() {
   const raw = await chrome.storage.local.get(KEYS.SETTINGS);
-  return deepMerge(DEFAULT_SETTINGS, raw[KEYS.SETTINGS] || {});
+  const s = deepMerge(DEFAULT_SETTINGS, raw[KEYS.SETTINGS] || {});
+  for (const [id, def] of Object.entries(DEFAULT_SETTINGS.providers)) {
+    if (OLD_MODELS.has(s.providers[id].model)) s.providers[id].model = def.model;
+    s.providers[id].models = def.models;
+  }
+  return s;
 }
 
 export async function saveSettings(settings) {

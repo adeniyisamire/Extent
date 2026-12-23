@@ -7,9 +7,11 @@ import {
   getProjects,
   saveProjects,
   newProject,
+  getActiveProjectId,
+  setActiveProjectId,
   exportAll,
 } from '../common/storage.js';
-import { listProviders } from '../lib/providers/registry.js';
+import { PROVIDERS, listProviders } from '../lib/providers/registry.js';
 import { listAll as listConnectors } from '../lib/connectors/registry.js';
 
 const $ = (id) => document.getElementById(id);
@@ -22,6 +24,8 @@ async function load() {
   projects = await getProjects();
   $('theme').value = settings.theme;
   document.body.setAttribute('data-theme', settings.theme);
+  $('showDock').checked = settings.showDock;
+  $('showSelectionBar').checked = settings.showSelectionBar;
   buildActiveProvider();
   buildProviders();
   renderProjects();
@@ -81,6 +85,30 @@ function buildProviders() {
       )
     );
 
+    const load = document.createElement('button');
+    load.className = 'btn';
+    load.textContent = 'Test and load available models';
+    load.addEventListener('click', async () => {
+      load.disabled = true;
+      load.textContent = 'Checking…';
+      try {
+        const names = await PROVIDERS[id].listModels({
+          ...cfg,
+          apiKey: body.querySelector('.p-key')?.value.trim() || cfg.apiKey,
+          endpoint: body.querySelector('.p-endpoint')?.value.trim() || cfg.endpoint,
+        });
+        body.querySelector('datalist').replaceChildren(...names.map((n) => new Option(n, n)));
+        const current = body.querySelector('.p-model').value;
+        load.textContent = names.includes(current)
+          ? `Connected. ${current} is available`
+          : `Connected, but ${current} isn't in your list. Pick one above`;
+      } catch (e) {
+        load.textContent = e.message;
+      }
+      load.disabled = false;
+    });
+    body.appendChild(load);
+
     box.appendChild(head);
     box.appendChild(body);
     root.appendChild(box);
@@ -119,6 +147,7 @@ function renderProjects() {
       projects = projects.filter((x) => x.id !== p.id);
       await saveProjects(projects);
       await chrome.storage.local.remove('extent.convo.' + p.id);
+      if ((await getActiveProjectId()) === p.id) await setActiveProjectId(null);
       renderProjects();
     });
     actions.appendChild(del);
@@ -141,6 +170,8 @@ function renderConnectors() {
 
 function collect() {
   settings.theme = $('theme').value;
+  settings.showDock = $('showDock').checked;
+  settings.showSelectionBar = $('showSelectionBar').checked;
   settings.activeProvider = $('activeProvider').value;
   // fallback order = active first, then the rest in their existing order
   const ids = Object.keys(settings.providers);
@@ -169,6 +200,11 @@ function bind() {
     s.textContent = 'Saved ✓';
     setTimeout(() => (s.textContent = ''), 1800);
     buildProviders(); // refresh key placeholders
+  });
+
+  $('unhideBtn').addEventListener('click', async () => {
+    await chrome.storage.local.remove('extent.dockHiddenHosts');
+    $('unhideBtn').textContent = 'Icons are back';
   });
 
   $('addProject').addEventListener('click', async () => {

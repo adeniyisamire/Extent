@@ -25,7 +25,10 @@ const els = {
   settings: $('settingsBtn'),
   close: $('closeBtn'),
   attachPage: $('attachPage'),
+  attachScreen: $('attachScreen'),
   pageHint: $('pageHint'),
+  editProject: $('editProjectBtn'),
+  form: $('projectForm'),
 };
 
 let state = {
@@ -38,7 +41,7 @@ let state = {
 const MAX_TURNS_SENT = 20;
 
 function sendToWorker(message) {
-  return new Promise((resolve) => chrome.runtime.sendMessage(message, resolve));
+  return chrome.runtime.sendMessage(message).catch((e) => ({ ok: false, error: e.message }));
 }
 
 // ---- Rendering ------------------------------------------------------------
@@ -48,7 +51,7 @@ function render() {
     const d = document.createElement('div');
     d.className = 'empty';
     d.textContent =
-      'Ask anything. Toggle “Use this page as context” to let Extent read the current page. Pick or create a project to keep context separate.';
+      'Ask anything. Tick “Read page text” or “See my screen” to let Extent look at the page. Pick or create a project to keep context separate.';
     els.messages.appendChild(d);
     return;
   }
@@ -92,23 +95,40 @@ function fillProjectSelect() {
     els.projectSelect.appendChild(o);
   }
   els.projectSelect.value = state.activeId || '';
+  els.editProject.hidden = !state.activeId;
 }
 
 async function switchProject(id) {
   state.activeId = id || null;
+  els.editProject.hidden = !state.activeId;
   await setActiveProjectId(state.activeId);
   state.history = await getConversation(state.activeId);
   render();
 }
 
-async function createProject() {
-  const name = prompt('New project name:');
+let editingId = null;
+function openProjectForm(project) {
+  editingId = project?.id || null;
+  $('pfName').value = project?.name || '';
+  $('pfGoal').value = project?.goal || '';
+  $('pfNotes').value = project?.notes || '';
+  els.form.hidden = false;
+  $('pfName').focus();
+}
+async function submitProject(e) {
+  e.preventDefault();
+  const name = $('pfName').value.trim();
   if (!name) return;
-  const p = newProject(name.trim());
-  state.projects.push(p);
+  const fields = { name, goal: $('pfGoal').value.trim(), notes: $('pfNotes').value.trim(), updatedAt: Date.now() };
+  state.projects = await getProjects(); // another tab may have changed them
+  let p = state.projects.find((x) => x.id === editingId);
+  const isNew = !p;
+  if (isNew) state.projects.push((p = newProject(name)));
+  Object.assign(p, fields);
   await saveProjects(state.projects);
+  els.form.hidden = true;
+  if (isNew) await switchProject(p.id);
   fillProjectSelect();
-  await switchProject(p.id);
 }
 
 // ---- Sending --------------------------------------------------------------
@@ -116,6 +136,7 @@ async function send() {
   const text = els.input.value.trim();
   if (!text || state.busy) return;
   state.busy = true;
+  els.projectSelect.disabled = els.newProject.disabled = true; // the reply belongs to this project
   els.send.disabled = true;
   els.input.value = '';
   autoGrow();
@@ -132,6 +153,14 @@ async function send() {
     else els.pageHint.textContent = r?.error || 'Page context unavailable.';
   }
 
+  let image = null;
+  if (els.attachScreen.checked) {
+    els.status.textContent = 'Looking at your screen…';
+    const r = await sendToWorker({ type: 'CAPTURE_SCREEN' });
+    if (r?.ok) image = r.image;
+    else els.pageHint.textContent = r?.error || 'Could not see the screen.';
+  }
+
   els.status.textContent = 'Thinking…';
   showTyping(true);
 
@@ -139,6 +168,7 @@ async function send() {
     type: 'CHAT',
     project: activeProject(),
     pageContext,
+    image,
     messages: state.history
       .filter((m) => m.role === 'user' || m.role === 'assistant')
       .slice(-MAX_TURNS_SENT)
@@ -165,6 +195,7 @@ async function send() {
   await persist();
 
   state.busy = false;
+  els.projectSelect.disabled = els.newProject.disabled = false;
   els.send.disabled = false;
   els.input.focus();
 }
@@ -184,9 +215,9 @@ async function applyTheme() {
   const r = await sendToWorker({ type: 'GET_SETTINGS_PUBLIC' });
   const theme = r?.settings?.theme || 'system';
   document.body.setAttribute('data-theme', theme);
-  const anyEnabled =
-    r?.settings &&
-    Object.values(r.settings.providers || {}).some((p) => p.enabled && (p.hasKey || !p.needsKey));
+  const needsKey = Object.fromEntries((r?.providers || []).map((p) => [p.id, p.needsKey]));
+  const anyEnabled = Object.entries(r?.settings?.providers || {})
+    .some(([id, p]) => p.enabled && (p.hasKey || !needsKey[id]));
   if (!anyEnabled) {
     els.status.textContent = 'No provider configured yet — open Settings (⚙) to add one.';
   }
@@ -203,8 +234,11 @@ function bind() {
     }
   });
   els.projectSelect.addEventListener('change', (e) => switchProject(e.target.value));
-  els.newProject.addEventListener('click', createProject);
-  els.settings.addEventListener('click', () => chrome.runtime.openOptionsPage());
+  els.newProject.addEventListener('click', () => openProjectForm(null));
+  els.editProject.addEventListener('click', () => openProjectForm(activeProject()));
+  els.form.addEventListener('submit', submitProject);
+  $('pfCancel').addEventListener('click', () => (els.form.hidden = true));
+  els.settings.addEventListener('click', () => chrome.tabs.create({ url: chrome.runtime.getURL('src/options/options.html') }));
   els.close.addEventListener('click', () => parent.postMessage({ __extent: 'close' }, '*'));
   els.attachPage.addEventListener('change', async () => {
     if (els.attachPage.checked) {
@@ -225,6 +259,31 @@ async function init() {
   state.history = await getConversation(state.activeId);
   render();
   els.input.focus();
+  await watchTasks();
 }
+
+// Icons on the page queue a task for this tab; run it when it arrives.
+async function watchTasks() {
+  const { tabId } = await sendToWorker({ type: 'GET_TAB_ID' });
+  if (tabId == null) return;
+  const key = `task.${tabId}`;
+  const take = async () => {
+    const task = (await chrome.storage.session.get(key))[key];
+    if (!task || state.busy) return;
+    await chrome.storage.session.remove(key);
+    if (task === 'read-screen') {
+      els.attachPage.checked = els.attachScreen.checked = true;
+      els.input.value = 'Read my screen. Tell me what I am looking at, and answer any question on it.';
+      await send();
+    }
+  };
+  chrome.storage.session.onChanged.addListener((c) => { if (c[key]?.newValue) take(); });
+  await take();
+}
+
+// Settings changed in another tab: refresh the theme and provider notice.
+chrome.storage.local.onChanged.addListener((c) => {
+  if (c['extent.settings']) { els.status.textContent = ''; applyTheme(); }
+});
 
 init();

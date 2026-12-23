@@ -1,59 +1,33 @@
-// Anthropic Messages API provider.
-// System messages are hoisted to the top-level `system` field; the rest
-// must be user/assistant turns.
-
-export const meta = {
-  id: 'anthropic',
-  label: 'Anthropic (Claude)',
-  needsKey: true,
-};
+// Anthropic Messages API.
+import { request, splitDataUrl } from './util.js';
+export const meta = { id: 'anthropic', label: 'Anthropic (Claude)', needsKey: true };
+const headers = (c) => ({
+  'Content-Type': 'application/json', 'x-api-key': c.apiKey, 'anthropic-version': '2023-06-01',
+  'anthropic-dangerous-direct-browser-access': 'true',
+});
 
 export async function chat({ config, messages, signal }) {
-  if (!config.apiKey) throw new Error('Anthropic: no API key configured.');
-
-  const system = messages
-    .filter((m) => m.role === 'system')
-    .map((m) => m.content)
-    .join('\n\n');
-  const turns = messages
-    .filter((m) => m.role !== 'system')
-    .map((m) => ({ role: m.role, content: m.content }));
-
-  const res = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    signal,
-    headers: {
-      'Content-Type': 'application/json',
-      'x-api-key': config.apiKey,
-      'anthropic-version': '2023-06-01',
-      // Required so the browser is allowed to call the API directly.
-      'anthropic-dangerous-direct-browser-access': 'true',
-    },
+  const data = await request('Anthropic', 'https://api.anthropic.com/v1/messages', {
+    method: 'POST', signal, headers: headers(config),
     body: JSON.stringify({
-      model: config.model || 'claude-3-5-sonnet-latest',
-      max_tokens: 1024,
-      system: system || undefined,
-      messages: turns,
+      model: config.model,
+      max_tokens: 4096,
+      system: messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n') || undefined,
+      messages: messages.filter((m) => m.role !== 'system').map((m) => {
+        if (!m.image) return { role: m.role, content: m.content };
+        const { mime, data } = splitDataUrl(m.image);
+        return { role: m.role, content: [
+          { type: 'image', source: { type: 'base64', media_type: mime, data } },
+          { type: 'text', text: m.content },
+        ] };
+      }),
     }),
   });
-  if (!res.ok) {
-    const detail = await safeErr(res);
-    throw new Error(`Anthropic ${res.status}: ${detail}`);
-  }
-  const data = await res.json();
-  const text = (data?.content || [])
-    .filter((b) => b.type === 'text')
-    .map((b) => b.text)
-    .join('');
+  const text = (data?.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
   if (!text) throw new Error('Anthropic: empty response.');
-  return { text };
+  return { text: data.stop_reason === 'max_tokens' ? `${text}\n\n[Cut off at the length limit]` : text };
 }
-
-async function safeErr(res) {
-  try {
-    const j = await res.json();
-    return j?.error?.message || JSON.stringify(j).slice(0, 300);
-  } catch {
-    return res.statusText || 'request failed';
-  }
+export async function listModels(config) {
+  const d = await request('Anthropic', 'https://api.anthropic.com/v1/models?limit=100', { headers: headers(config) });
+  return d.data.map((m) => m.id);
 }

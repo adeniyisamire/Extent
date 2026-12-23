@@ -35,7 +35,7 @@ body[data-theme="dark"] {
 @media (prefers-color-scheme: dark) {
   body[data-theme="system"] {
     --bg: #15171c; --panel: #1c1f26; --panel-2: #23262e; --text: #e8eaed;
-    --muted: #9aa1ad; --border: #2c3038; --accent: #818cf8;
+    --muted: #9aa1ad; --border: #2c3038; --accent: #818cf8; --accent-contrast: #15171c;
     --ai-bubble: #23262e; --ai-text: #e8eaed; --danger: #f87171;
   }
 }
@@ -65,7 +65,7 @@ body {
 .bar-actions { display: flex; align-items: center; gap: 6px; }
 
 #projectSelect {
-  max-width: 130px; padding: 4px 6px; border-radius: 8px;
+  max-width: 110px; padding: 4px 6px; border-radius: 8px;
   border: 1px solid var(--border); background: var(--bg); color: var(--text);
   font-size: 12px;
 }
@@ -115,3 +115,13 @@ body {
 .typing span:nth-child(2) { animation-delay: .2s; }
 .typing span:nth-child(3) { animation-delay: .4s; }
 @keyframes blink { 0%, 80%, 100% { opacity: .2; } 40% { opacity: 1; } }
+
+[hidden] { display: none !important; }
+.project-form { display: flex; flex-direction: column; gap: 8px; padding: 12px; background: var(--panel); border-bottom: 1px solid var(--border); }
+.project-form input, .project-form textarea {
+  padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--bg); color: var(--text); font: inherit; resize: vertical;
+}
+.pf-row { display: flex; justify-content: flex-end; gap: 8px; }
+.plain { border: 1px solid var(--border); background: none; color: var(--text); border-radius: 10px; padding: 9px 14px; cursor: pointer; }
+.dot { box-shadow: none; }

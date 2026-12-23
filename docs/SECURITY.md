@@ -2,32 +2,25 @@
 
 ## API keys
 
-- Stored in `chrome.storage.local`. Web pages **cannot** read this area — only
-  extension contexts can. Keys therefore never exist in the DOM of any site you
-  visit.
-- The **background service worker is the only context that reads keys** and the
-  only one that makes provider API calls. The sidebar UI asks the worker for a
-  key-redacted copy of settings (`GET_SETTINGS_PUBLIC`); it never receives raw
-  keys.
-- The content script that runs inside web pages reads page text for context but
-  has no access to keys or settings.
-- `exportAll()` redacts every key before producing the JSON download.
+- Stored unencrypted in `chrome.storage.local` on your computer. The worker locks that
+  storage to trusted contexts, so web pages and content scripts can't read it.
+- The service worker makes all AI calls. The settings page also reads keys, to edit
+  them and to load a provider's model list. The sidebar gets a redacted copy.
+- Exports leave the keys out.
 
 ## Page access
 
-- The sidebar is injected only when you toggle it (Alt+Shift+A or the toolbar
-  icon). Page text is extracted only when you tick *Use this page as context* or
-  send a message with it enabled — never silently in the background.
-- On pages where content scripts are forbidden (`chrome://`, the Web/Edge add-on
-  stores, the PDF viewer, LockDown Browser, and other protected/managed
-  environments) the sidebar simply does not open. Extent makes **no attempt** to
-  bypass these restrictions.
+- Page text is read when you send a message with *Read page text* ticked, and when you
+  tick it (to show the page title). A screenshot is taken when you send with *See my
+  screen* ticked. The eye icon ticks both and sends.
+- Buttons on the page ignore clicks made by scripts, so a website can't press them.
+- Page text is marked as untrusted in the prompt. That lowers the risk of a page
+  misleading the AI but doesn't remove it.
+- Known exam pages are refused by the service worker.
 
 ## Network
 
-- The only outbound requests are to the AI provider endpoint you configured
-  (OpenAI, Anthropic, Gemini) or your local Ollama server. No telemetry, no
-  analytics, no third-party calls.
+- Requests go only to the AI providers you enable. No analytics.
 
 ## When you add OAuth connectors
 
