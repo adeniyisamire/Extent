@@ -78,7 +78,13 @@ function provider(id) {
     try {
       const list = await listModels(cfg);
       names.replaceChildren(...list.map((m) => new Option(m, m)));
-      const has = list.some((m) => m === cfg.model || m === `${cfg.model}:latest`);
+      const installed = (m) => m === cfg.model || m === `${cfg.model}:latest`;
+      if (!meta.needsKey && list.length && !list.some(installed)) { // use a model this computer has
+        cfg.model = model.value = list[0];
+        await save();
+        refresh();
+      }
+      const has = list.some(installed);
       if (has) show(`Connected. ${cfg.model} is available.`);
       else show(list.length ? `Connected, but ${cfg.model} isn't available. Choose one from the Model list.` : `Connected, but there are no models. Run: ollama pull ${cfg.model}`, true);
     } catch (e) { show(e.message, true); }
@@ -125,7 +131,7 @@ async function counts() {
   $('counts').textContent = `${n} ${n === 1 ? 'project' : 'projects'}, ${messages} ${messages === 1 ? 'message' : 'messages'}`;
   const hosts = all[HIDDEN] || [];
   $('hiddenLine').hidden = !hosts.length;
-  $('hiddenText').textContent = `Button hidden on ${new Intl.ListFormat('en').format(hosts)}`;
+  $('hiddenText').textContent = `Buttons hidden on ${new Intl.ListFormat('en').format(hosts)}`;
 }
 function note(text, bad = false) { $('dataNote').textContent = text; $('dataNote').classList.toggle('bad', bad); }
 
@@ -137,6 +143,11 @@ async function load() {
   $('theme').value = settings.theme;
   $('theme').addEventListener('change', (e) => { settings.theme = e.target.value; theme(); save(); });
   $('activeProvider').addEventListener('change', (e) => { settings.activeProvider = e.target.value; save(); });
+  const styleLine = () => { $('styleLine').hidden = !settings.showDock; };
+  $('dockStyle').value = settings.dockStyle;
+  $('dockStyle').addEventListener('change', (e) => { settings.dockStyle = e.target.value; save(); });
+  $('showDock').addEventListener('change', () => queueMicrotask(styleLine));
+  styleLine();
   for (const id of ['fallback', 'showDock', 'showSelectionBar']) {
     $(id).checked = settings[id];
     $(id).addEventListener('change', (e) => { settings[id] = e.target.checked; save(); });

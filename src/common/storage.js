@@ -21,7 +21,8 @@ export const DEFAULT_SETTINGS = {
   activeProvider: 'openai',
   fallbackOrder: ['openai', 'anthropic', 'gemini', 'ollama'],
   fallback: true, // try the other providers if the main one fails
-  showDock: true, // on-page button
+  showDock: true, // buttons on the page
+  dockStyle: 'circles', // 'circles' | 'tab'
   showSelectionBar: true, // toolbar when text is selected
   providers: {
     openai: {

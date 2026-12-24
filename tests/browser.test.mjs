@@ -41,7 +41,7 @@ before(async () => {
     if (q.url.startsWith('/attack')) return s.end(`<body>free prizes<iframe id=f width=400 height=600 src="chrome-extension://${id}/src/sidebar/sidebar.html"></iframe>`);
     if (q.url.startsWith('/embeds-exam')) return s.end('<body>Course page<iframe src="/mod/quiz/attempt.php"></iframe>');
     if (q.url.includes('/mod/quiz')) return s.end('<body>Question 1');
-    s.end(`<title>River ${q.url}</title><body style="margin:40px"><p id=p>The gauge read 4.2 metres on Tuesday.</p><textarea id=t rows=3 cols=40>We is asking residents.</textarea>`);
+    s.end(`<title>River ${q.url}</title><body style="margin:40px;background:#fff"><p id=p>The gauge read 4.2 metres on Tuesday.</p><textarea id=t rows=3 cols=40>We is asking residents.</textarea>`);
   });
   ctx = await chromium.launchPersistentContext('', { channel: 'chromium', headless: true, viewport: { width: 1200, height: 800 }, args: [`--disable-extensions-except=${DIR}`, `--load-extension=${DIR}`] });
   sw = ctx.serviceWorkers()[0] || (await ctx.waitForEvent('serviceworker'));
@@ -235,6 +235,35 @@ test('the sidebar can be resized, and remembers', async () => {
   await until(async () => (await stored('extent.sidebarWidth')) === 550, 'the width to be saved');
   await p.close();
 });
+/** The buttons live in a closed part of the page, so look at their colours. */
+async function pixel(p, x, y) {
+  const shot = (await p.screenshot({ clip: { x, y, width: 1, height: 1 } })).toString('base64');
+  return p.evaluate(async (b) => {
+    const i = await createImageBitmap(await (await fetch(`data:image/png;base64,${b}`)).blob());
+    const c = new OffscreenCanvas(1, 1).getContext('2d'); c.drawImage(i, 0, 0);
+    return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3).join();
+  }, shot);
+}
+const YELLOW = '255,203,31', GREEN = '21,128,61', BLUE = '29,95,224';
+test('the three circles show, open the right things, and can be swapped for the tab', async () => {
+  const p = await visit('/circles');
+  await until(async () => (await pixel(p, 1146, 753)) === BLUE, 'the blue circle');
+  assert.equal(await pixel(p, 1146, 697), GREEN);
+  assert.equal(await pixel(p, 1146, 641), YELLOW);
+  const o = await ctx.newPage();
+  await o.goto(`chrome-extension://${id}/src/options/options.html`);
+  await o.selectOption('#dockStyle', 'tab');
+  await p.bringToFront();
+  await until(async () => (await pixel(p, 1146, 753)) === '255,255,255', 'the circles to go');
+  await o.selectOption('#dockStyle', 'circles');
+  await p.bringToFront();
+  await until(async () => (await pixel(p, 1146, 753)) === BLUE, 'the circles to return');
+  const before = asked.length;
+  await p.mouse.click(1161, 697); // green
+  await until(() => asked.length > before, 'the screen to be read');
+  assert.ok(asked.at(-1).at(-1).images?.[0].length > 1_000);
+  await o.close(); await p.close();
+});
 test('settings save themselves, and a backup restores without keys', async () => {
   const o = await ctx.newPage();
   await o.goto(`chrome-extension://${id}/src/options/options.html`);
@@ -254,4 +283,27 @@ test('settings save themselves, and a backup restores without keys', async () =>
   await o.setInputFiles('#import', { name: 'c.json', mimeType: 'application/json', buffer: Buffer.from('{"a":1}') });
   await o.waitForSelector('#dataNote.bad');
   await o.close();
+});
+test('after an update, tabs that are already open work without a refresh', async () => {
+  await sw.evaluate(async () => { const k = 'extent.settings'; const s = (await chrome.storage.local.get(k))[k]; await chrome.storage.local.set({ [k]: { ...s, theme: 'light' } }); });
+  const p = await visit('/open-before');
+  await until(async () => (await pixel(p, 1146, 753)) === BLUE, 'the circles');
+  await p.evaluate(() => { document.title = 'not reloaded'; });
+  // The reload arrow on Extent's card, with Developer mode on.
+  const ext = await ctx.newPage();
+  await ext.goto('chrome://extensions');
+  await ext.evaluate(async (x) => {
+    await chrome.developerPrivate.updateProfileConfiguration({ inDeveloperMode: true });
+    await chrome.developerPrivate.reload(x, { failQuietly: true });
+  }, id);
+  await ext.close();
+  await wait(1_500);
+  await p.bringToFront();
+  await until(async () => (await pixel(p, 1146, 753)) === BLUE, 'the circles after the update');
+  assert.equal(await p.locator('html > div').count(), 1, 'the old copy removed itself');
+  await p.mouse.click(1161, 753); // blue
+  const f = await until(() => sidebar(p), 'the sidebar');
+  await f.waitForSelector('#input', { state: 'visible' });
+  assert.equal(await p.title(), 'not reloaded');
+  await p.close();
 });

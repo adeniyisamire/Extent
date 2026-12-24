@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Extent",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "An AI assistant beside every page. It remembers your projects, shows what each answer is based on, and works with the AI you choose.",
   "minimum_chrome_version": "123",
   "permissions": [

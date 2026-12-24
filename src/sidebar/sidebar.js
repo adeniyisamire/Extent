@@ -13,6 +13,7 @@ const STARTERS = [
   ['Pull out the facts and figures', 'List the key facts, figures, names and dates on this page.'],
   ['Explain it in plain words', 'Explain this page in plain words to someone new to the subject.'],
 ];
+const NEXT = ['What should I do next?', 'Given this page and the goal of my project, what should I do next?'];
 const SAVE_LIMIT = 4_000;
 
 let projects = [];
@@ -103,7 +104,7 @@ function start() {
   const p = project();
   node.append(el('h2', '', p ? `Start on ${p.name}` : 'What do you want to know about this page?'),
     el('p', '', p?.goal || 'Turn on Page or Screen below when a question is about what you are looking at. Extent reads nothing until you ask.'));
-  for (const [label, prompt] of STARTERS) node.append(button(label, () => { attach('attachPage', true); ask(prompt); }, 'starter'));
+  for (const [label, prompt] of p ? [...STARTERS, NEXT] : STARTERS) node.append(button(label, () => { attach('attachPage', true); ask(prompt); }, 'starter'));
   return node;
 }
 function render() {

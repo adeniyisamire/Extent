@@ -4,7 +4,7 @@ An AI assistant beside every web page, for Chrome and Edge. It remembers your pr
 
 ## What it does
 
-- **Ask beside any page.** Open it with the tab at the edge of the page, the toolbar icon, or Alt+Shift+A. Drag its left edge to resize it.
+- **Ask beside any page.** Three circles sit on every page: yellow writes, green reads your screen, blue opens the chat. Settings can swap them for one small tab. The toolbar icon and Alt+Shift+A work too. Drag its left edge to resize it.
 - **See what an answer rests on.** Turn on Page or Screen to include what you are looking at. A bracket beside each answer turns pink when it had a page, your screen or your project to work from, and the line below names them.
 - **Keep project memory.** Each project has a goal, notes, its own chat, and notes you saved. Save an answer, or select text on any page and choose Save; page links are kept. Later questions in that project use them.
 - **Follow answers as they are written.** Stop at any time. An answer carries on if you move to another page, and Extent stays open.
@@ -41,7 +41,7 @@ The tests load the extension in Chromium with a pretend AI and pretend websites.
 ```
 src/background/service-worker.js  makes every AI call and every change to projects and chats
 src/sidebar/                      the conversation
-src/content/content-script.js     the edge tab, writing tools, page reading, and the sidebar's frame
+src/content/content-script.js     the on-page buttons, writing tools, page reading, and the sidebar's frame
 src/options/                      settings
 src/common/                       storage, theme, exam pages
 src/lib/providers/                one file per AI, plus time limits, retry and fallback

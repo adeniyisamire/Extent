@@ -1,19 +1,29 @@
-// content-script.js (classic script). Draws the button at the edge of the page,
+// content-script.js (classic script). Draws the buttons on the page,
 // the selection toolbar and the writing card, and hosts the sidebar iframe.
 // It never sees API keys: storage is locked to trusted contexts by the worker.
 (() => {
-  if (globalThis.__extentLoaded) return; // may be injected twice
-  globalThis.__extentLoaded = true;
+  if (globalThis.__extentAlive?.()) return; // already running in this page
+  const runtime = chrome.runtime;
+  globalThis.__extentAlive = () => Boolean(runtime?.id);
+
+  // After an update, copies in open tabs are cut off from the extension. The new
+  // copy announces itself, and any cut-off copy removes itself from the page.
+  const life = new AbortController();
+  const on = (target, type, fn, opts = {}) => target.addEventListener(type, fn, { ...opts, signal: life.signal });
+  document.dispatchEvent(new Event('extent-started'));
+  on(document, 'extent-started', () => { if (!runtime?.id) { life.abort(); host?.remove(); } });
 
   const isExam = () => globalThis.extentIsExamPage(location.href);
-  const ask = (msg) =>
-    chrome.runtime.sendMessage(msg).catch(() => ({ ok: false, error: 'Extent was updated. Reload this page.' }));
+  const ask = async (msg) => {
+    try { return await chrome.runtime.sendMessage(msg); }
+    catch { return { ok: false, error: 'Extent was updated. Reload this page.' }; }
+  };
 
   // ---- DOM helpers (no innerHTML, so strict page CSP / Trusted Types are fine)
   const ICONS = {
     mark: ['M18 4H7v16h11', 'M7 12h8'],
     chat: ['M4 5h16v11H9l-5 4z'],
-    screen: ['M3 5h18v12H3z', 'M9 21h6'],
+    eye: ['M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z', 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z'],
     pen: ['M4 20l1-5L16 4l4 4L9 19z', 'M14 6l4 4'],
     x: ['M6 6l12 12', 'M18 6L6 18'],
   };
@@ -38,7 +48,8 @@
     const b = el('button', { type: 'button', className: cls, title: label });
     b.setAttribute('aria-label', label);
     if (iconName) b.append(icon(iconName));
-    if (!iconName || cls === 'item') b.append(label);
+    if (!iconName) b.append(label);
+    else if (cls.startsWith('item')) b.append(el('span', { textContent: label }));
     b.addEventListener('mousedown', (e) => e.preventDefault()); // keep the page selection
     // isTrusted: a web page must not be able to press our buttons with script.
     b.addEventListener('click', (e) => e.isTrusted && onClick());
@@ -57,6 +68,19 @@
     svg.mark{stroke:var(--acc);stroke-width:3;stroke-linecap:square;stroke-linejoin:miter}
     .box{position:fixed;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px;box-shadow:0 6px 20px rgba(10,25,35,.2)}
     /* One small tab at the edge; the rest appears, with names, on hover or focus. */
+    /* Two looks for the same four buttons, chosen in Settings. */
+    .circles{position:fixed;right:16px;bottom:24px;display:flex;flex-direction:column;align-items:center;gap:10px}
+    .circles .item{position:relative;width:46px;height:46px;border-radius:50%;display:grid;place-items:center;box-shadow:0 2px 8px rgba(10,25,35,.3);transition:scale .12s}
+    .circles .item:hover{scale:1.08} .circles svg{width:22px;height:22px}
+    .circles .item:focus-visible{outline:3px solid var(--fg);outline-offset:2px}
+    .circles .write{background:#ffcb1f;color:#2b2100} .circles .look{background:#15803d;color:#fff} .circles .open{background:#1d5fe0;color:#fff}
+    .circles svg.mark{stroke:currentColor}
+    .circles .hide{width:22px;height:22px;background:var(--bg);color:var(--mut);opacity:0}
+    .circles:hover .hide,.circles .hide:focus-visible{opacity:1} .circles .hide svg{width:11px;height:11px}
+    .circles span{position:absolute;right:calc(100% + 10px);padding:5px 10px;border-radius:4px;background:var(--bg);color:var(--fg);border:1px solid var(--line);font-size:13px;white-space:nowrap;visibility:hidden;pointer-events:none}
+    .circles .item:is(:hover,:focus-visible) span{visibility:visible}
+    @media(hover:none){.circles .hide{opacity:1}}
+    @media(prefers-reduced-motion:reduce){.circles .item{transition:none} .circles .item:hover{scale:none}}
     .dock{right:0;bottom:96px;border-right:0;border-radius:6px 0 0 6px;padding:3px;display:flex;flex-direction:column;align-items:stretch}
     .dock .item{display:flex;align-items:center;gap:9px;padding:8px;white-space:nowrap;text-align:left}
     .dock .item:not(:last-child){position:absolute;opacity:0;pointer-events:none}
@@ -80,7 +104,7 @@
     iframe{width:100%;height:100%;border:0;display:block}`;
 
   let host, root, dock, bar, card, side, frame;
-  let prefs = { showDock: true, showSelectionBar: true, theme: 'system', width: 400 };
+  let prefs = { showDock: true, showSelectionBar: true, theme: 'system', width: 400, dockStyle: 'circles' };
   let lastEditable = null; // where Insert / Replace puts text
 
   function mount() {
@@ -95,11 +119,12 @@
     root = el('div', { className: 'root' });
     root.dataset.theme = prefs.theme;
     root.style.setProperty('--w', `${prefs.width}px`);
-    dock = el('div', { className: 'box dock', hidden: true },
-      button('Hide on this site', async () => { dock.hidden = true; prefs.showDock = false; await ask({ type: 'HIDE_DOCK_HERE' }); }, 'item', 'x'),
-      button('Write something', openWriter, 'item', 'pen'),
-      button('Read my screen', () => runInSidebar('read-screen'), 'item', 'screen'),
-      button('Open Extent', () => showSidebar(true, true), 'item', 'mark'));
+    dock = el('div', { hidden: true },
+      button('Hide on this site', async () => { dock.hidden = true; prefs.showDock = false; await ask({ type: 'HIDE_DOCK_HERE' }); }, 'item hide', 'x'),
+      button('Write something', openWriter, 'item write', 'pen'),
+      button('Read my screen', () => runInSidebar('read-screen'), 'item look', 'eye'),
+      button('Open Extent', () => showSidebar(true, true), 'item open', 'mark'));
+    styleDock();
     bar = el('div', { className: 'box bar', hidden: true });
     card = el('div', { className: 'box card', hidden: true });
     card.setAttribute('role', 'dialog');
@@ -111,6 +136,8 @@
     shadow.append(root);
     document.documentElement.appendChild(host);
   }
+
+  function styleDock() { dock.className = prefs.dockStyle === 'tab' ? 'box dock' : 'circles'; }
 
   // ---- Sidebar ------------------------------------------------------------
   let opening = false;
@@ -238,7 +265,7 @@
     card.hidden = false;
     runId++;
     if (rect) { card.style.right = card.style.bottom = 'auto'; place(card, rect, 360, 250); }
-    else Object.assign(card.style, { left: 'auto', top: 'auto', right: '56px', bottom: '96px' });
+    else Object.assign(card.style, { left: 'auto', top: 'auto', right: prefs.dockStyle === 'tab' ? '56px' : '76px', bottom: '24px' });
   }
   async function generate(req, out, row, target, putLabel) {
     const id = ++runId;
@@ -328,17 +355,17 @@
   });
   function applyPrefs() {
     if (prefs.showDock && !isExam()) mount();
-    if (root) { root.dataset.theme = prefs.theme; setWidth(prefs.width, false); }
+    if (root) { root.dataset.theme = prefs.theme; setWidth(prefs.width, false); styleDock(); }
     if (dock) dock.hidden = !prefs.showDock || isExam() || (side && !side.hidden);
     if (bar && !prefs.showSelectionBar) bar.hidden = true;
   }
 
-  document.addEventListener('focusin', (e) => remember(e.target), true);
-  document.addEventListener('selectionchange', () => { if (document.activeElement !== host) remember(document.activeElement); });
-  document.addEventListener('mouseup', (e) => { if (e.target !== host) setTimeout(updateBar, 10); }, true);
-  document.addEventListener('keyup', (e) => { if (e.shiftKey || e.key === 'Shift' || (bar && !bar.hidden)) updateBar(); }, true);
-  document.addEventListener('scroll', () => { if (bar) bar.hidden = true; }, { capture: true, passive: true });
-  addEventListener('popstate', applyPrefs);
+  on(document, 'focusin', (e) => remember(e.target), { capture: true });
+  on(document, 'selectionchange', () => { if (document.activeElement !== host) remember(document.activeElement); });
+  on(document, 'mouseup', (e) => { if (e.target !== host) setTimeout(updateBar, 10); }, { capture: true });
+  on(document, 'keyup', (e) => { if (e.shiftKey || e.key === 'Shift' || (bar && !bar.hidden)) updateBar(); }, { capture: true });
+  on(document, 'scroll', () => { if (bar) bar.hidden = true; }, { capture: true, passive: true });
+  on(window, 'popstate', applyPrefs);
 
   ask({ type: 'GET_UI_PREFS' }).then((r) => { if (r?.ok) { prefs = r.prefs; if (prefs.open) mount(); applyPrefs(); if (prefs.open) showSidebar(true); } });
 })();

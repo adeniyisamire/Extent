@@ -62,7 +62,7 @@ async function uiPrefs(tab) {
   try { host = new URL(tab.url).hostname; } catch { /* no host */ }
   return {
     showDock: s.showDock && !(local[HIDDEN] || []).includes(host),
-    showSelectionBar: s.showSelectionBar,
+    dockStyle: s.dockStyle, showSelectionBar: s.showSelectionBar,
     theme: s.theme, width: local[WIDTH] || 400,
     open: Boolean(await tabGet('open', tab.id)),
   };
@@ -235,6 +235,10 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
   }
 });
 
-chrome.runtime.onInstalled.addListener(({ reason }) => {
+chrome.runtime.onInstalled.addListener(async ({ reason }) => {
+  // Show up in tabs that were already open, so nobody has to refresh them.
+  for (const t of await chrome.tabs.query({ url: ['http://*/*', 'https://*/*'] })) {
+    if (!t.discarded) chrome.scripting.executeScript({ target: { tabId: t.id }, files: CONTENT_FILES }).catch(() => {});
+  }
   if (reason === 'install') chrome.runtime.openOptionsPage();
 });
