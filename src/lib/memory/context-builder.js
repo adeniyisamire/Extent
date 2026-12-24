@@ -5,6 +5,8 @@
 // from a web page never does: it travels with the question, inside a fence
 // whose name is random, so a page can't close the fence and pose as the user.
 
+import { longDay } from './lookup.js';
+
 const BASE = `You are Extent, an assistant that sits beside the web page the user is working on.
 Answer first, then explain only as much as the question needs. Be specific.
 If the material does not contain the answer, say so. Never invent facts, figures or quotes,
@@ -125,6 +127,10 @@ export function buildMessages({ project, page, image, mail, calendar, history, n
     blocks.push([`Page: ${page.title}`, `Address: ${page.url}`,
       page.selection && `Selected by the user:\n${page.selection.slice(0, 4_000)}\n`,
       `Text of the page${partial ? ' (parts of it; it is long)' : ''}:\n${fit.text}`].filter(Boolean).join('\n'));
+  }
+  if (mail || calendar) {
+    const ahead = Array.from({ length: 10 }, (_, n) => longDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() + n + 1)));
+    system.push(`When you turn a weekday into a date, take it from this list. The coming days are: ${ahead.join('; ')}.\nDo not guess a date, time or urgency that the material does not state.`);
   }
   if (mail) blocks.push(mailText(mail));
   if (calendar) blocks.push(eventText(calendar));

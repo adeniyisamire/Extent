@@ -12,7 +12,7 @@ const now = new Date(2026, 11, 24, 12), H = (content) => [{ role: 'user', conten
 const show = (k, v) => console.log(`\n### ${k}\n${v}`);
 for (const q of ['When is the levee inspection Dana mentioned?', 'What do I have on Monday?', 'Did I get the invoice from Acme this month?']) {
   const raw = await go(lookupMessages({ question: q, mail: true, calendar: true, now })); const p = readLookup(raw, { question: q, now });
-  show(`SEARCH: ${q}`, `${raw}\n   => ${p.mail} | ${p.from.toDateString()} to ${p.to.toDateString()}`);
+  show(`SEARCH: ${q}`, `${raw}\n   => ${p.searches.join('  then  ')} | ${p.from.toDateString()} to ${p.to.toDateString()}`);
 }
 const page = { title: 'River levels', url: 'https://x.org', text: 'The river gauge at Harrow Bridge read 4.2 metres on Tuesday, the highest since records began in 1961. The previous record, 3.9 metres, was set in 1987. At Lower Weir the level reached 3.6 metres.' };
 show('PAGE, answer present', await go(buildMessages({ page, history: H('What was the previous record and when?'), now }).messages));

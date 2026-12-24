@@ -3,7 +3,7 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { runChat, buildOrder } from '../src/lib/providers/registry.js';
 import { buildMessages, fitPage, recentTurns } from '../src/lib/memory/context-builder.js';
-import { readLookup, lookupMessages, looseSearch, isoDay } from '../src/lib/memory/lookup.js';
+import { readLookup, lookupMessages, needsAi, isoDay } from '../src/lib/memory/lookup.js';
 import { readMessage, htmlToText } from '../src/lib/google.js';
 import '../src/common/exam-guard.js';
 
@@ -123,27 +123,45 @@ test('exam pages are recognised, ordinary ones are not', () => {
 });
 
 const NOW = new Date(2026, 11, 24, 12, 0); // a Thursday
-const look = (reply, question = 'When is the budget meeting with Dana?') => readLookup(reply, { question, now: NOW });
-test('a search suggested by the AI is read, even with chatter around it', () => {
-  const r = look('Sure! ```json\n{"mail":"from:dana budget","from":"2026-12-28","to":"2026-12-29"}\n``` Hope that helps');
-  assert.equal(r.mail, 'from:dana budget');
-  assert.deepEqual([isoDay(r.from), isoDay(r.to)], ['2026-12-28', '2026-12-30']); // through the end of the 29th
+const look = (reply, question) => readLookup(reply, { question, now: NOW });
+const range = (r) => [isoDay(r.from), isoDay(r.to)]; // the second day is not included
+test('a search suggested by the AI is used, even with chatter around it', () => {
+  const r = look('Sure! ```json\n{"mail":"from:dana budget","from":"2027-01-05","to":"2027-01-06"}\n``` Hope that helps', "What did Dana say about the budget on January 5?");
+  assert.equal(r.searches[0], 'from:dana budget');
+  assert.deepEqual(range(r), ['2027-01-05', '2027-01-07']);
 });
-test('a useless suggestion falls back to the words of the question and the coming week', () => {
-  for (const bad of ['', 'I cannot do that', '{"mail": 5, "from": "tomorrow", "to": "2026-02-31"}', '{broken']) {
-    const r = look(bad);
-    assert.equal(r.mail, '{budget meeting Dana} newer_than:1y', bad);
-    assert.deepEqual([isoDay(r.from), isoDay(r.to)], ['2026-12-24', '2027-01-01'], bad);
+test('filters and senders that nobody asked for are removed', () => { // both seen from Qwen 2.5 1.5B
+  assert.equal(look('{"mail":"from:dana subject:levee inspection is:unread"}', 'When is the levee inspection Dana mentioned?').searches[0], 'from:dana subject:levee inspection');
+  assert.equal(look('{"mail":"from:alice subject:meeting is:unread has:attachment newer_than:7d after:2026-12-27"}', 'What do I have on Monday?').searches[0], 'in:inbox newer_than:14d -category:promotions -category:social');
+  assert.equal(look('{"mail":"from:sam is:unread"}', 'Any unread mail from Sam?').searches[0], 'from:sam is:unread');
+  assert.ok(!look('{"mail":"in:anywhere label:secret tax"}', 'tax').searches.join().includes('label'));
+});
+test('a useless suggestion falls back to the words of the question', () => {
+  for (const bad of ['', 'I cannot do that', '{"mail": 5, "from": "tomorrow"}', '{broken', 'null', '{"mail":null}']) {
+    assert.deepEqual(look(bad, 'When is the budget meeting with Dana?').searches, ['budget meeting Dana', '{budget meeting Dana} newer_than:1y'], bad);
   }
-  assert.equal(looseSearch('Show me my emails'), 'in:inbox newer_than:14d');
-  const wide = look('{"from":"2020-01-01","to":"2030-01-01"}');
-  assert.ok((wide.to - wide.from) / 86_400_000 <= 93);
-  const swapped = look('{"from":"2026-12-29","to":"2026-12-28"}');
-  assert.ok(swapped.from < swapped.to);
 });
-test('the AI is told the date, and asked only about what is on', () => {
-  const [sys] = lookupMessages({ question: 'q', mail: true, now: NOW });
-  assert.ok(sys.content.includes('Thursday, December 24, 2026') && !sys.content.includes('"from" and "to"'));
+test('days in plain words are worked out by code, whatever the AI says', () => {
+  const wrong = '{"from":"2020-01-01","to":"2020-01-02"}';
+  for (const [q, from, to] of [
+    ['What do I have today?', '2026-12-24', '2026-12-25'], ['and tomorrow?', '2026-12-25', '2026-12-26'],
+    ['Am I free on Monday?', '2026-12-28', '2026-12-29'], ['this week', '2026-12-24', '2026-12-28'],
+    ['next week', '2026-12-28', '2027-01-04'], ['last week', '2026-12-14', '2026-12-21'], ['this weekend', '2026-12-26', '2026-12-28'],
+    ['next Friday', '2026-12-25', '2027-01-02'], ['last Friday', '2026-12-18', '2026-12-19'], ['last Thursday', '2026-12-17', '2026-12-18'],
+    ['today or tomorrow', '2026-12-24', '2026-12-26'], ['next 3 days', '2026-12-24', '2026-12-28'],
+    ['When is the levee inspection?', '2026-12-17', '2027-01-24'],
+  ]) assert.deepEqual(range(look(wrong, q)), [from, to], q);
+  const wide = look('{"from":"2020-01-01","to":"2030-01-01"}', 'from 2020 to 2030');
+  assert.ok((wide.to - wide.from) / 86_400_000 <= 94);
+});
+test('the AI is asked only when it is needed', () => {
+  const need = (question, on) => needsAi({ question, now: NOW, ...on });
+  assert.equal(need('What is on my calendar today, and what should I prepare?', { calendar: true }), false);
+  assert.equal(need('Which of my unread or recent emails need a reply from me? Say what each one wants and by when.', { mail: true }), false);
+  assert.equal(need('Did Acme send the invoice?', { mail: true }), true);
+  assert.equal(need('Did I decide on a market stall?', { calendar: true }), false);
+  assert.equal(need('Am I free on January 9?', { calendar: true }), true);
+  assert.ok(lookupMessages({ question: 'q', mail: true, now: NOW })[0].content.includes('Thursday, December 24, 2026'));
 });
 const b64 = (s) => Buffer.from(s).toString('base64url');
 test('emails: plain text is preferred, quoted history is cut, attachments are named', () => {

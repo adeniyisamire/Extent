@@ -4,7 +4,7 @@ import '../common/exam-guard.js';
 import { getSettings, redactSettings, KEYS, db, convoKey, getProjects, getConversation, getActiveProjectId, setActiveProjectId } from '../common/storage.js';
 import { runChat, listProviders } from '../lib/providers/registry.js';
 import { buildMessages } from '../lib/memory/context-builder.js';
-import { lookupMessages, readLookup, looseSearch } from '../lib/memory/lookup.js';
+import { lookupMessages, readLookup, needsAi } from '../lib/memory/lookup.js';
 import { googleState, setClientId, connect, disconnect, findMail, findEvents } from '../lib/google.js';
 import { buildWriteMessages } from '../lib/writing.js';
 
@@ -92,18 +92,20 @@ const tell = (key, event) => { for (const [port, k] of watchers) if (k === key) 
 async function lookUp({ mail, calendar }, question, history, status, signal) {
   const on = await googleState();
   if ((mail && !on.mail) || (calendar && !on.calendar)) throw new Error('That Google account is no longer connected. Connect it in Settings.');
-  status('Working out what to look for');
-  const r = await runChat({ settings: await getSettings(), messages: lookupMessages({ question, history, mail, calendar }), signal });
-  if (r.stopped) return {};
-  const plan = readLookup(r.text, { question });
+  let reply = '';
+  if (needsAi({ question, mail, calendar })) {
+    status('Working out what to look for');
+    const r = await runChat({ settings: await getSettings(), messages: lookupMessages({ question, history, mail, calendar }), signal });
+    if (r.stopped) return {};
+    reply = r.text;
+  }
+  const plan = readLookup(reply, { question, history });
   const found = {};
   if (mail) {
-    status(`Searching Gmail for: ${plan.mail}`);
-    found.mail = { query: plan.mail, items: await findMail(plan.mail) };
-    const loose = looseSearch(question);
-    if (!found.mail.items.length && loose !== plan.mail) {
-      status(`Nothing yet. Trying: ${loose}`);
-      found.mail = { query: loose, items: await findMail(loose) };
+    for (const query of plan.searches) { // from the closest search to the loosest
+      status(`Searching Gmail for: ${query}`);
+      found.mail = { query, items: await findMail(query) };
+      if (found.mail.items.length || signal.aborted) break;
     }
   }
   if (calendar) {
