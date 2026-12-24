@@ -1,110 +1,56 @@
-# Extent — AI Assistant (Chrome / Edge, Manifest V3)
+# Extent
 
-A persistent, context-aware AI assistant that lives in your browser: a floating
-sidebar, project memory, page-context awareness, and a pluggable multi-provider
-backend (OpenAI, Anthropic, Google Gemini, or a local Ollama model).
+An AI assistant beside every web page, for Chrome and Edge. It remembers your projects, shows what each answer is based on, and works with the AI you choose: OpenAI, Anthropic, Google Gemini, or a free model on your own computer through Ollama.
 
-> **Scope honesty.** This is **v0.1 — a working foundation**, not the finished
-> six-phase product. What's listed under *Working now* actually runs. External
-> account integrations (Gmail, Outlook, Drive, GitHub, …) ship as a documented
-> **architecture**, not as fake "working" connectors — see *Integrations* below
-> for why, and how to add them.
+## What it does
 
-Extent **respects** LockDown Browser, exam-security software, and managed-device
-restrictions. It does not run on pages where extensions are blocked, and it makes
-no attempt to circumvent any of them.
+- **Ask beside any page.** Open it with the tab at the edge of the page, the toolbar icon, or Alt+Shift+A. Drag its left edge to resize it.
+- **See what an answer rests on.** Turn on Page or Screen to include what you are looking at. A bracket beside each answer turns pink when it had a page, your screen or your project to work from, and the line below names them.
+- **Keep project memory.** Each project has a goal, notes, its own chat, and notes you saved. Save an answer, or select text on any page and choose Save; page links are kept. Later questions in that project use them.
+- **Follow answers as they are written.** Stop at any time. An answer carries on if you move to another page, and Extent stays open.
+- **Write on the page.** Select text to explain, rewrite, shorten or fix it. Or describe what you need, and insert it at your cursor.
 
----
+Extent switches itself off on known exam and quiz pages, including ones inside a frame. It does not try to get around LockDown Browser, proctoring software or managed-device rules.
 
-## Working now
+## Install
 
-- **Floating sidebar** injected on demand (shadow-DOM isolated so page CSS can't
-  break it), toggled by the toolbar icon or **Alt+Shift+A**.
-- **Multi-provider backend** with automatic fallback: OpenAI, Anthropic, Gemini,
-  Ollama. Add another provider by dropping one file in `src/lib/providers/`.
-- **Project memory**: create projects, each with its own goal, notes, and a
-  persistent conversation. The active project's goal/notes are injected into every
-  request so you don't re-explain context.
-- **Page-context awareness**: tick *Use this page as context* and Extent reads the
-  current page (and your selection) to answer about it.
-- **Settings page**: configure providers/keys/models, theme (light/dark/system),
-  manage projects, export data, clear everything.
-- **Key safety**: keys live in `chrome.storage.local` (unreadable by web pages).
-  Only the background service worker reads them to call APIs; the sidebar receives
-  a key-redacted copy of settings.
+1. Open `chrome://extensions` or `edge://extensions` and turn on **Developer mode**.
+2. Choose **Load unpacked** and select this folder. There is nothing to build.
+3. The settings page opens. Turn on an AI, and paste a key or start Ollama.
 
-## Not done yet (honest roadmap)
+Needs Chrome or Edge 123 or later.
 
-- Live external-account connectors (architecture only — see *Integrations*).
-- Token streaming (responses arrive whole, not word-by-word).
-- Proactive suggestions, daily summaries, cross-tab compare (spec §4, §6).
-- Firefox port (MV3 differences), true cross-device sync.
+**Updating from an earlier version:** copy these files over the ones in the folder you loaded before, then press the reload arrow on Extent's card. Chrome ties your projects and keys to that folder. If you load a new folder instead, download a backup from the old version first and restore it in the new one; keys have to be pasted again.
 
----
+## Limits
 
-## Install (unpacked, for development)
+- No Gmail, calendar or other accounts yet. `src/lib/connectors` holds the plan for them.
+- It can't read PDFs in the browser's viewer or Google Docs as text. Use Screen there, and Copy instead of Replace.
+- On a very long page it reads the opening and the parts that best match your question, and says so.
+- Text boxes inside embedded frames don't get the writing tools.
+- No sync between computers, and no Firefox version.
 
-1. Clone this repo.
-2. Open `chrome://extensions` (or `edge://extensions`).
-3. Turn on **Developer mode**.
-4. Click **Load unpacked** and select the repo folder (the one with
-   `manifest.json`).
-5. The settings page opens on first install — enable a provider and paste a key
-   (or enable Ollama for a local, keyless model).
-6. Press **Alt+Shift+A** on any normal web page to open the sidebar.
+## Tests
 
-No build step is required; it runs straight from source. (`esbuild` is used only
-for syntax/import validation during development.)
+`npm install && npx playwright install chromium && npm test`
 
----
+The tests load the extension in Chromium with a pretend AI and pretend websites. They do not contact the real OpenAI, Anthropic or Gemini services, and they do not run in Edge.
 
-## Architecture
+## How it is built
 
 ```
-manifest.json
-src/
-  background/service-worker.js   # only context that reads keys + calls providers
-  content/content-script.js      # injects the sidebar iframe; extracts page text
-  sidebar/                       # the chat UI (isolated extension page in an iframe)
-  options/                       # full settings editor
-  common/storage.js              # chrome.storage schema + helpers
-  lib/
-    providers/                   # openai | anthropic | gemini | ollama + registry
-    memory/context-builder.js    # turns project + page into the system prompt
-    connectors/                  # external-integration interface + roadmap
+src/background/service-worker.js  makes every AI call and every change to projects and chats
+src/sidebar/                      the conversation
+src/content/content-script.js     the edge tab, writing tools, page reading, and the sidebar's frame
+src/options/                      settings
+src/common/                       storage, theme, exam pages
+src/lib/providers/                one file per AI, plus time limits, retry and fallback
+src/lib/memory/                   what the AI is given with each question
+src/lib/markdown.js               shows answers safely
 ```
 
-Message flow for a chat: **sidebar → service worker → provider API**. The sidebar
-never holds a key. Page context flows **sidebar → service worker → content script
-→ back**.
+See `docs/SECURITY.md` for how keys and page content are handled.
 
-See `src/lib/connectors/README.md` for the integration contract and
-`docs/SECURITY.md` for the key/permission model.
+## Licence
 
----
-
-## Integrations — why none are "live" in v0.1
-
-Every OAuth connector needs a client registered **under your own provider account**
-(client ID, consent screen, redirect URI, scopes). Only you can create those, so
-shipping pre-wired connectors that "just work" for everyone isn't possible or safe.
-This release ships the connector interface, a registry with honest status, and a
-step-by-step guide to implement Gmail/Outlook first. Nothing is labeled "connected"
-until it genuinely is — matching the project rule *don't claim an integration works
-until it's been tested with a functioning connection.*
-
----
-
-## Permissions & privacy
-
-- `storage` — projects, conversations, settings, keys (local only).
-- `activeTab` + `scripting` — read the current page **only when you ask it to**,
-  and inject the sidebar on toggle.
-- `host_permissions: <all_urls>` — so the sidebar can open on any normal site. No
-  page is read in the background; extraction happens only on your action.
-- Data stays on your machine. The only outbound calls are to the AI provider you
-  configured. Export redacts keys.
-
-## License
-
-MIT — see `LICENSE`.
+MIT, see `LICENSE`. The typeface, Atkinson Hyperlegible Next, is under the SIL Open Font License, see `src/fonts/LICENSE.txt`.

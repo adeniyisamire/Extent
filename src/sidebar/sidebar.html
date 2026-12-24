@@ -4,46 +4,64 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Extent</title>
+    <link rel="stylesheet" href="../common/theme.css" />
     <link rel="stylesheet" href="sidebar.css" />
   </head>
-  <body data-theme="system">
-    <div class="app">
-      <header class="bar">
-        <div class="brand">
-          <span class="dot"></span>
-          <span>Extent</span>
-        </div>
-        <div class="bar-actions">
-          <select id="projectSelect" title="Active project" aria-label="Active project"></select>
-          <button id="newProjectBtn" class="icon" title="New project" aria-label="New project">＋</button>
-          <button id="settingsBtn" class="icon" title="Settings" aria-label="Settings">⚙</button>
-          <button id="closeBtn" class="icon" title="Close" aria-label="Close">✕</button>
-        </div>
-      </header>
-
-      <div class="context-bar">
-        <label class="toggle">
-          <input type="checkbox" id="attachPage" />
-          <span>Use this page as context</span>
-        </label>
-        <span id="pageHint" class="hint"></span>
+  <body hidden>
+    <header>
+      <svg class="i mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 4H7v16h11M7 12h8" /></svg>
+      <select id="project" aria-label="Project"></select>
+      <button id="menuBtn" class="tool" popovertarget="menu" aria-label="More" title="More">
+        <svg class="i" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3" /></svg>
+      </button>
+      <button id="closeBtn" class="tool" aria-label="Close Extent" title="Close">
+        <svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg>
+      </button>
+      <div id="menu" popover>
+        <button id="editProject">Project goal and notes</button>
+        <button id="newProject">New project</button>
+        <button id="clearChat">Clear this chat</button>
+        <button id="openSettings">Settings</button>
       </div>
+    </header>
 
-      <main id="messages" class="messages" aria-live="polite"></main>
+    <main id="log" role="log" aria-label="Conversation" tabindex="-1"></main>
 
-      <footer class="composer">
-        <div id="status" class="status"></div>
-        <div class="input-row">
-          <textarea
-            id="input"
-            rows="1"
-            placeholder="Ask Extent…  (Enter to send, Shift+Enter for a new line)"
-          ></textarea>
-          <button id="sendBtn" class="send" title="Send">Send</button>
+    <section id="projectView" aria-label="Project" hidden>
+      <form id="projectForm">
+        <h2 id="pfTitle"></h2>
+        <label>Name <input id="pfName" class="field" required maxlength="80" /></label>
+        <label>Goal <input id="pfGoal" class="field" maxlength="1000" placeholder="What you are trying to get done" /></label>
+        <label>Notes <textarea id="pfNotes" class="field" rows="5" maxlength="20000" placeholder="Anything Extent should always know: preferences, limits, background"></textarea></label>
+        <p id="pfError" class="problem" role="alert" hidden></p>
+        <div class="row">
+          <button type="button" id="pfCancel" class="btn quiet">Cancel</button>
+          <button class="btn main">Save project</button>
         </div>
-        <div class="meta" id="meta"></div>
-      </footer>
-    </div>
+      </form>
+      <div id="savedBox">
+        <h3>Saved notes</h3>
+        <p id="savedEmpty" class="quiet">Nothing saved yet. Use Save under an answer, or select text on any page and choose Save.</p>
+        <ul id="saved"></ul>
+        <button id="deleteProject" class="btn danger">Delete project</button>
+      </div>
+    </section>
+
+    <footer>
+      <p id="status" role="status"></p>
+      <div class="composer">
+        <textarea id="input" rows="1" aria-label="Message" placeholder="Ask about anything"></textarea>
+        <div class="controls">
+          <button id="attachPage" class="attach" aria-pressed="false" title="Read the text of this page with my next messages">
+            <svg class="i" viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM9 11h7M9 15h7" /></svg>Page
+          </button>
+          <button id="attachScreen" class="attach" aria-pressed="false" title="Look at a picture of this tab with my next messages">
+            <svg class="i" viewBox="0 0 24 24"><path d="M3 5h18v12H3zM9 21h6" /></svg>Screen
+          </button>
+          <button id="sendBtn" class="btn main">Ask</button>
+        </div>
+      </div>
+    </footer>
     <script type="module" src="sidebar.js"></script>
   </body>
 </html>

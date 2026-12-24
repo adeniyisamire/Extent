@@ -3,77 +3,57 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Extent — Settings</title>
+    <title>Extent settings</title>
+    <link rel="icon" href="../../icons/icon32.png" />
+    <link rel="stylesheet" href="../common/theme.css" />
     <link rel="stylesheet" href="options.css" />
   </head>
-  <body data-theme="system">
-    <div class="wrap">
-      <header>
-        <h1><span class="dot"></span> Extent</h1>
-        <p class="sub">Settings &amp; configuration</p>
-      </header>
+  <body>
+    <header>
+      <svg class="i mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 4H7v16h11M7 12h8" /></svg>
+      <h1>Extent settings</h1>
+      <p id="saved" role="status"></p>
+    </header>
 
-      <section class="card">
-        <h2>Appearance</h2>
-        <label class="field">
-          <span>Theme</span>
-          <select id="theme">
-            <option value="system">Match system</option>
+    <section>
+      <div class="about">
+        <h2>Your AI</h2>
+        <p>Turn on at least one. Keys stay on this computer, unencrypted, where websites can't read them. Each is sent only to its own provider.</p>
+      </div>
+      <div>
+        <div id="providers"></div>
+        <label class="line"><span>Ask this one first</span><select id="activeProvider" class="field"></select></label>
+        <label class="line"><span>If it fails, try the others<small>Your question and anything attached to it go to whichever one answers.</small></span><input id="fallback" type="checkbox" class="switch" role="switch" /></label>
+      </div>
+    </section>
+
+    <section>
+      <div class="about"><h2>Display</h2></div>
+      <div>
+        <label class="line"><span>Theme</span>
+          <select id="theme" class="field">
+            <option value="system">Same as this computer</option>
             <option value="light">Light</option>
             <option value="dark">Dark</option>
-          </select>
-        </label>
-      </section>
-
-      <section class="card">
-        <h2>AI providers</h2>
-        <p class="note">
-          Keys are stored in <code>chrome.storage.local</code>, which web pages cannot read.
-          Only Extent's background service worker uses them to call the APIs — keys never
-          reach the pages you browse.
-        </p>
-        <label class="field">
-          <span>Primary provider</span>
-          <select id="activeProvider"></select>
-        </label>
-        <p class="note">If the primary fails or is unavailable, Extent automatically falls back to your other enabled providers.</p>
-        <div id="providers"></div>
-      </section>
-
-      <section class="card">
-        <h2>Projects</h2>
-        <p class="note">Each project keeps its own conversation and context.</p>
-        <div class="newproj">
-          <input id="newProjectName" type="text" placeholder="New project name" />
-          <button id="addProject" class="btn">Add</button>
-        </div>
-        <ul id="projectList" class="list"></ul>
-      </section>
-
-      <section class="card">
-        <h2>External integrations</h2>
-        <p class="note">
-          Connector architecture is in place; concrete integrations require an OAuth client
-          registered under your own provider account. Status below is honest — nothing is marked
-          working until it actually is.
-        </p>
-        <ul id="connectorList" class="list"></ul>
-      </section>
-
-      <section class="card">
-        <h2>Data</h2>
-        <div class="row">
-          <button id="exportBtn" class="btn">Export all data (JSON)</button>
-          <button id="clearBtn" class="btn danger">Clear all stored data</button>
-        </div>
-        <p class="note">Export redacts API keys. “Clear all” removes projects, conversations, and settings.</p>
-      </section>
-
-      <div id="savebar" class="savebar">
-        <span id="saveStatus"></span>
-        <button id="saveBtn" class="btn primary">Save settings</button>
+          </select></label>
+        <label class="line"><span>Show the Extent button on web pages</span><input id="showDock" type="checkbox" class="switch" role="switch" /></label>
+        <label class="line"><span>Show writing tools when I select text</span><input id="showSelectionBar" type="checkbox" class="switch" role="switch" /></label>
+        <div class="line" id="hiddenLine"><span id="hiddenText"></span><button id="unhide" class="btn">Show it there again</button></div>
       </div>
-    </div>
+    </section>
+
+    <section>
+      <div class="about">
+        <h2>Your data</h2>
+        <p>Projects and chats are stored on this computer only. Backups leave your keys out.</p>
+      </div>
+      <div>
+        <div class="line"><span id="counts"></span><button id="export" class="btn">Download backup</button></div>
+        <div class="line"><span>Restore a backup<small>Adds its projects and chats to what is here.</small></span><label class="btn file">Choose file<input id="import" type="file" accept=".json,application/json" /></label></div>
+        <div class="line"><span>Erase everything<small>Projects, chats, settings and keys. This can't be undone.</small></span><button id="erase" class="btn danger">Erase</button></div>
+        <p id="dataNote" class="result" role="status"></p>
+      </div>
+    </section>
     <script type="module" src="options.js"></script>
   </body>
 </html>

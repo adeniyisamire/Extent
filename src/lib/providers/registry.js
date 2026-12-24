@@ -1,68 +1,74 @@
-// Provider registry + fallback orchestration.
-// Adding a new provider = drop a module next to this one that exports
-// `meta` and `chat`, then register it in PROVIDERS below. Nothing else
-// in the app needs to change.
-
+// Provider registry, time limits, retry and fallback.
+// To add a provider: write a module that exports `meta`, `chat` and
+// `listModels`, then list it in PROVIDERS and in DEFAULT_SETTINGS.
 import * as openai from './openai.js';
 import * as anthropic from './anthropic.js';
 import * as gemini from './gemini.js';
 import * as ollama from './ollama.js';
+import { ProviderError } from './util.js';
 
-export const PROVIDERS = {
-  openai,
-  anthropic,
-  gemini,
-  ollama,
-};
+export const PROVIDERS = { openai, anthropic, gemini, ollama };
+export const listProviders = () => Object.values(PROVIDERS).map((p) => p.meta);
 
-export function listProviders() {
-  return Object.values(PROVIDERS).map((p) => p.meta);
+const LIMITS = { first: 120_000, idle: 60_000, retry: 1_500 }; // milliseconds
+const RETRY = new Set([429, 500, 502, 503, 504, 529]);
+
+/** Providers to try, in order: the main one, then the others if fallback is on. */
+export function buildOrder(s) {
+  const ready = (id) => {
+    const c = s.providers[id];
+    return PROVIDERS[id] && c?.enabled && (!PROVIDERS[id].meta.needsKey || c.apiKey);
+  };
+  const ids = [...new Set([s.activeProvider, ...(s.fallbackOrder || []), ...Object.keys(PROVIDERS)])].filter(ready);
+  return s.fallback === false ? ids.slice(0, 1) : ids;
 }
 
 /**
- * Run a chat completion, honoring the active provider then the fallback
- * order. Only providers that are enabled (and have a key when required)
- * are attempted. Throws if every candidate fails.
- *
- * @returns {Promise<{text:string, provider:string, model:string, fellBack:boolean}>}
+ * Streams one reply. Falls back only while nothing has been shown yet: once
+ * text has arrived, a failure keeps that text and reports the interruption.
+ * @returns {Promise<{text, provider, model, fellBack, cut, interrupted?}>}
  */
-export async function runChat({ settings, messages, signal }) {
+export async function runChat({ settings, messages, signal, onText = () => {}, limits = LIMITS }) {
   const order = buildOrder(settings);
-  if (order.length === 0) {
-    throw new Error(
-      'No AI provider is configured. Open Settings and enable a provider with a valid key.'
-    );
-  }
-
+  if (!order.length) throw new Error('No AI is set up yet. Open Settings to add one.');
   const errors = [];
-  for (let i = 0; i < order.length; i++) {
-    const id = order[i];
-    const mod = PROVIDERS[id];
+  for (const [i, id] of order.entries()) {
     const config = settings.providers[id];
-    try {
-      const { text } = await mod.chat({ config, messages, signal });
-      return { text, provider: id, model: config.model, fellBack: i > 0 };
-    } catch (err) {
-      if (err?.name === 'AbortError') throw err;
-      errors.push(`${id}: ${err.message}`);
-      // try next in fallback order
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let text = '';
+      try {
+        const { cut } = await withTimeouts(PROVIDERS[id], { config, messages, signal }, limits, (t) => { text += t; onText(t); });
+        if (!text.trim()) throw new ProviderError(`${PROVIDERS[id].meta.label} sent an empty reply.`);
+        return { text, provider: id, model: config.model, fellBack: i > 0, cut };
+      } catch (e) {
+        if (signal?.aborted) return { text, provider: id, model: config.model, fellBack: i > 0, stopped: true };
+        if (text.trim()) return { text, provider: id, model: config.model, fellBack: i > 0, interrupted: e.message };
+        if (attempt === 0 && RETRY.has(e.status)) { await new Promise((r) => setTimeout(r, limits.retry)); continue; }
+        errors.push(e.message);
+        break;
+      }
     }
   }
-  throw new Error('All providers failed →\n' + errors.join('\n'));
+  throw new Error(errors.join('\n\n'));
 }
 
-function buildOrder(settings) {
-  const active = settings.activeProvider;
-  const fallback = settings.fallbackOrder || [];
-  const seen = new Set();
-  const ordered = [];
-  for (const id of [active, ...fallback]) {
-    if (!id || seen.has(id)) continue;
-    seen.add(id);
-    const cfg = settings.providers[id];
-    if (!cfg || !cfg.enabled) continue;
-    if (PROVIDERS[id]?.meta.needsKey && !cfg.apiKey) continue;
-    ordered.push(id);
+async function withTimeouts(mod, args, limits, onText) {
+  const timer = new AbortController();
+  let id;
+  const arm = (ms) => {
+    clearTimeout(id);
+    id = setTimeout(() => timer.abort(new ProviderError(`${mod.meta.label} stopped responding.`)), ms);
+  };
+  arm(limits.first);
+  try {
+    return await mod.chat({
+      ...args,
+      signal: args.signal ? AbortSignal.any([args.signal, timer.signal]) : timer.signal,
+      onText: (t) => { arm(limits.idle); onText(t); },
+    });
+  } catch (e) {
+    throw timer.signal.aborted ? timer.signal.reason : e;
+  } finally {
+    clearTimeout(id);
   }
-  return ordered;
 }

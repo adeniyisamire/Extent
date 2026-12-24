@@ -1,209 +1,168 @@
-// options.js — full settings editor. This page legitimately reads and writes
-// API keys (that's its job). The browsing pages never see this context.
-
-import {
-  getSettings,
-  saveSettings,
-  getProjects,
-  saveProjects,
-  newProject,
-  exportAll,
-} from '../common/storage.js';
-import { listProviders } from '../lib/providers/registry.js';
-import { listAll as listConnectors } from '../lib/connectors/registry.js';
+// options.js: settings. The one page that reads and writes API keys.
+// Every change is saved as it is made.
+import { getSettings, saveSettings, getProjects, exportAll, KEYS } from '../common/storage.js';
+import { PROVIDERS } from '../lib/providers/registry.js';
 
 const $ = (id) => document.getElementById(id);
-let settings = null;
-let projects = [];
-const metaById = Object.fromEntries(listProviders().map((m) => [m.id, m]));
+const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
+const HIDDEN = 'extent.dockHiddenHosts';
+let settings;
+
+let savedTimer;
+async function save() {
+  await saveSettings(settings);
+  $('saved').textContent = 'Saved';
+  clearTimeout(savedTimer);
+  savedTimer = setTimeout(() => { $('saved').textContent = ''; }, 1_800);
+}
+const isReady = (id) => settings.providers[id].enabled && (!PROVIDERS[id].meta.needsKey || settings.providers[id].apiKey);
+
+function provider(id) {
+  const { meta, listModels } = PROVIDERS[id];
+  const cfg = settings.providers[id];
+  const state = el('small');
+  const toggle = el('input', { type: 'checkbox', className: 'switch', checked: cfg.enabled });
+  toggle.setAttribute('role', 'switch');
+  toggle.setAttribute('aria-label', meta.label);
+  const setup = el('div', { className: 'setup' });
+  const result = el('p', { className: 'result' });
+  result.setAttribute('role', 'status');
+  const refresh = () => {
+    setup.hidden = !cfg.enabled;
+    const ok = isReady(id);
+    state.className = ok ? 'good' : '';
+    state.textContent = !cfg.enabled ? 'Off' : ok ? `On, using ${cfg.model}` : 'Needs a key';
+    fillActive();
+  };
+
+  const names = el('datalist', { id: `models-${id}` }, ...cfg.models.map((m) => new Option(m, m)));
+  const model = el('input', { className: 'field', value: cfg.model, spellcheck: false });
+  model.setAttribute('list', names.id);
+  model.addEventListener('change', async () => {
+    cfg.model = model.value.trim() || cfg.models[0];
+    model.value = cfg.model;
+    await save();
+    refresh();
+  });
+
+  let secret;
+  if (meta.needsKey) {
+    secret = el('input', { type: 'password', className: 'field', autocomplete: 'off', placeholder: cfg.apiKey ? 'Saved. Paste a new key to replace it' : 'Paste your key' });
+    secret.addEventListener('change', async () => {
+      if (!secret.value.trim()) return;
+      cfg.apiKey = secret.value.trim();
+      secret.value = '';
+      secret.placeholder = 'Saved. Paste a new key to replace it';
+      forget.hidden = false;
+      await save();
+      refresh();
+      test();
+    });
+    setup.append(el('label', {}, 'API key', secret));
+  } else {
+    secret = el('input', { className: 'field', value: cfg.endpoint, spellcheck: false });
+    secret.addEventListener('change', async () => {
+      const url = URL.canParse(secret.value.trim()) && new URL(secret.value.trim());
+      if (!url || !/^https?:$/.test(url.protocol)) return show('Enter an address such as http://localhost:11434', true);
+      cfg.endpoint = secret.value.trim();
+      await save();
+      test();
+    });
+    setup.append(el('label', {}, 'Address', secret));
+  }
+  const show = (text, bad = false) => { result.textContent = text; result.classList.toggle('bad', bad); };
+  const check = el('button', { className: 'btn', textContent: 'Test connection' });
+  async function test() {
+    check.disabled = true;
+    show('Checking…');
+    try {
+      const list = await listModels(cfg);
+      names.replaceChildren(...list.map((m) => new Option(m, m)));
+      const has = list.some((m) => m === cfg.model || m === `${cfg.model}:latest`);
+      if (has) show(`Connected. ${cfg.model} is available.`);
+      else show(list.length ? `Connected, but ${cfg.model} isn't available. Choose one from the Model list.` : `Connected, but there are no models. Run: ollama pull ${cfg.model}`, true);
+    } catch (e) { show(e.message, true); }
+    check.disabled = false;
+  }
+  check.addEventListener('click', test);
+  const foot = el('div', { className: 'foot' }, check);
+  const forget = el('button', { className: 'btn quiet', textContent: 'Remove key', hidden: !cfg.apiKey });
+  forget.addEventListener('click', async () => {
+    cfg.apiKey = '';
+    forget.hidden = true;
+    secret.placeholder = 'Paste your key';
+    show('');
+    await save();
+    refresh();
+  });
+  if (meta.needsKey) foot.append(forget, el('a', { href: meta.keyUrl, target: '_blank', rel: 'noopener noreferrer', textContent: 'Get a key' }));
+  setup.append(el('label', {}, 'Model', model, names), foot, result);
+
+  toggle.addEventListener('change', async () => {
+    cfg.enabled = toggle.checked;
+    if (cfg.enabled && !isReady(settings.activeProvider)) settings.activeProvider = id;
+    await save();
+    refresh();
+    if (cfg.enabled) secret.focus();
+  });
+  queueMicrotask(refresh);
+  return el('div', { className: 'provider' }, el('label', { className: 'line' }, el('span', {}, el('b', {}, meta.label), state), toggle), setup);
+}
+
+function fillActive() {
+  const on = Object.keys(PROVIDERS).filter((id) => settings.providers[id].enabled);
+  $('activeProvider').replaceChildren(...on.map((id) => new Option(PROVIDERS[id].meta.label, id)));
+  if (on.length && !on.includes(settings.activeProvider)) { settings.activeProvider = on[0]; saveSettings(settings); }
+  $('activeProvider').value = settings.activeProvider;
+  // Only useful with a choice to make.
+  for (const id of ['activeProvider', 'fallback']) $(id).closest('.line').hidden = on.length < 2;
+}
+
+async function counts() {
+  const all = await chrome.storage.local.get(null);
+  const n = (await getProjects()).length;
+  const messages = Object.entries(all).filter(([k]) => k.startsWith(KEYS.CONVO_PREFIX)).reduce((t, [, v]) => t + v.length, 0);
+  $('counts').textContent = `${n} ${n === 1 ? 'project' : 'projects'}, ${messages} ${messages === 1 ? 'message' : 'messages'}`;
+  const hosts = all[HIDDEN] || [];
+  $('hiddenLine').hidden = !hosts.length;
+  $('hiddenText').textContent = `Button hidden on ${new Intl.ListFormat('en').format(hosts)}`;
+}
+function note(text, bad = false) { $('dataNote').textContent = text; $('dataNote').classList.toggle('bad', bad); }
 
 async function load() {
   settings = await getSettings();
-  projects = await getProjects();
+  const theme = () => { document.documentElement.dataset.theme = settings.theme; };
+  theme();
+  $('providers').replaceChildren(...Object.keys(PROVIDERS).map(provider));
   $('theme').value = settings.theme;
-  document.body.setAttribute('data-theme', settings.theme);
-  buildActiveProvider();
-  buildProviders();
-  renderProjects();
-  renderConnectors();
-  bind();
-}
-
-function buildActiveProvider() {
-  const sel = $('activeProvider');
-  sel.innerHTML = '';
-  for (const id of Object.keys(settings.providers)) {
-    const o = document.createElement('option');
-    o.value = id;
-    o.textContent = metaById[id]?.label || id;
-    sel.appendChild(o);
+  $('theme').addEventListener('change', (e) => { settings.theme = e.target.value; theme(); save(); });
+  $('activeProvider').addEventListener('change', (e) => { settings.activeProvider = e.target.value; save(); });
+  for (const id of ['fallback', 'showDock', 'showSelectionBar']) {
+    $(id).checked = settings[id];
+    $(id).addEventListener('change', (e) => { settings[id] = e.target.checked; save(); });
   }
-  sel.value = settings.activeProvider;
-}
-
-function buildProviders() {
-  const root = $('providers');
-  root.innerHTML = '';
-  for (const id of Object.keys(settings.providers)) {
-    const cfg = settings.providers[id];
-    const meta = metaById[id] || { label: id, needsKey: true };
-    const box = document.createElement('div');
-    box.className = 'provider' + (cfg.enabled ? ' open' : '');
-    box.dataset.id = id;
-
-    const head = document.createElement('div');
-    head.className = 'provider-head';
-    head.innerHTML = `
-      <label>
-        <input type="checkbox" class="p-enabled" ${cfg.enabled ? 'checked' : ''} />
-        ${meta.label}
-      </label>
-      <span class="badge ${cfg.enabled ? 'ok' : ''}">${cfg.enabled ? 'enabled' : 'off'}</span>`;
-
-    const body = document.createElement('div');
-    body.className = 'provider-body';
-
-    if (meta.needsKey) {
-      body.appendChild(
-        field('API key', `<input type="password" class="p-key" placeholder="${cfg.apiKey ? '•••••• (saved)' : 'paste key'}" />`)
-      );
-    } else {
-      body.appendChild(
-        field('Endpoint', `<input type="text" class="p-endpoint" value="${escapeAttr(cfg.endpoint || '')}" />`)
-      );
-    }
-    const models = (cfg.models || []).map((m) => `<option value="${escapeAttr(m)}">`).join('');
-    body.appendChild(
-      field(
-        'Model',
-        `<input type="text" class="p-model" list="models-${id}" value="${escapeAttr(cfg.model || '')}" />
-         <datalist id="models-${id}">${models}</datalist>`
-      )
-    );
-
-    box.appendChild(head);
-    box.appendChild(body);
-    root.appendChild(box);
-
-    head.querySelector('.p-enabled').addEventListener('change', (e) => {
-      box.classList.toggle('open', e.target.checked);
-      head.querySelector('.badge').textContent = e.target.checked ? 'enabled' : 'off';
-      head.querySelector('.badge').classList.toggle('ok', e.target.checked);
-    });
-  }
-}
-
-function field(label, innerHTML) {
-  const d = document.createElement('div');
-  d.className = 'sub-field';
-  d.innerHTML = `<span>${label}</span><span>${innerHTML}</span>`;
-  return d;
-}
-
-function renderProjects() {
-  const ul = $('projectList');
-  ul.innerHTML = '';
-  if (projects.length === 0) {
-    ul.innerHTML = '<li><span class="note">No projects yet.</span></li>';
-    return;
-  }
-  for (const p of projects) {
-    const li = document.createElement('li');
-    li.innerHTML = `<span>${escapeHtml(p.name)}${p.archived ? ' <span class="badge">archived</span>' : ''}</span>`;
-    const actions = document.createElement('span');
-    const del = document.createElement('button');
-    del.className = 'link';
-    del.textContent = 'delete';
-    del.addEventListener('click', async () => {
-      if (!confirm(`Delete project “${p.name}” and its conversation?`)) return;
-      projects = projects.filter((x) => x.id !== p.id);
-      await saveProjects(projects);
-      await chrome.storage.local.remove('extent.convo.' + p.id);
-      renderProjects();
-    });
-    actions.appendChild(del);
-    li.appendChild(actions);
-    ul.appendChild(li);
-  }
-}
-
-function renderConnectors() {
-  const ul = $('connectorList');
-  ul.innerHTML = '';
-  for (const c of listConnectors()) {
-    const li = document.createElement('li');
-    const live = c.status === 'implemented';
-    li.innerHTML = `<span>${escapeHtml(c.label)} <span class="note">(${c.category})</span></span>
-      <span class="badge ${live ? 'ok' : ''}">${live ? 'connected' : 'planned'}</span>`;
-    ul.appendChild(li);
-  }
-}
-
-function collect() {
-  settings.theme = $('theme').value;
-  settings.activeProvider = $('activeProvider').value;
-  // fallback order = active first, then the rest in their existing order
-  const ids = Object.keys(settings.providers);
-  settings.fallbackOrder = [settings.activeProvider, ...ids.filter((i) => i !== settings.activeProvider)];
-
-  for (const box of document.querySelectorAll('.provider')) {
-    const id = box.dataset.id;
-    const cfg = settings.providers[id];
-    cfg.enabled = box.querySelector('.p-enabled').checked;
-    const keyInput = box.querySelector('.p-key');
-    if (keyInput && keyInput.value.trim()) cfg.apiKey = keyInput.value.trim();
-    const endpoint = box.querySelector('.p-endpoint');
-    if (endpoint) cfg.endpoint = endpoint.value.trim();
-    const model = box.querySelector('.p-model');
-    if (model && model.value.trim()) cfg.model = model.value.trim();
-  }
-}
-
-function bind() {
-  $('theme').addEventListener('change', (e) => document.body.setAttribute('data-theme', e.target.value));
-
-  $('saveBtn').addEventListener('click', async () => {
-    collect();
-    await saveSettings(settings);
-    const s = $('saveStatus');
-    s.textContent = 'Saved ✓';
-    setTimeout(() => (s.textContent = ''), 1800);
-    buildProviders(); // refresh key placeholders
+  $('unhide').addEventListener('click', () => chrome.storage.local.remove(HIDDEN));
+  $('export').addEventListener('click', async () => {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(await exportAll(), null, 2)], { type: 'application/json' }));
+    el('a', { href: url, download: `extent-backup-${new Date().toLocaleDateString('sv')}.json` }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
   });
-
-  $('addProject').addEventListener('click', async () => {
-    const name = $('newProjectName').value.trim();
-    if (!name) return;
-    projects.push(newProject(name));
-    await saveProjects(projects);
-    $('newProjectName').value = '';
-    renderProjects();
+  $('import').addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    let backup;
+    try { backup = JSON.parse(await file.text()); } catch { return note("That file isn't an Extent backup.", true); }
+    const r = await chrome.runtime.sendMessage({ type: 'RESTORE', backup });
+    note(r.ok ? `Restored ${r.projects} ${r.projects === 1 ? 'project' : 'projects'} and ${r.chats} ${r.chats === 1 ? 'chat' : 'chats'}.` : r.error, !r.ok);
   });
-
-  $('exportBtn').addEventListener('click', async () => {
-    const data = await exportAll();
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'extent-export.json';
-    a.click();
-    URL.revokeObjectURL(url);
-  });
-
-  $('clearBtn').addEventListener('click', async () => {
-    if (!confirm('This erases all projects, conversations, and settings. Continue?')) return;
+  $('erase').addEventListener('click', async (e) => {
+    if (!confirm('Erase every project, chat, setting and key from this computer? This can\'t be undone.')) return;
+    e.target.disabled = true;
     await chrome.storage.local.clear();
     location.reload();
   });
+  await counts();
+  chrome.storage.local.onChanged.addListener(counts);
 }
-
-// ---- tiny escapers --------------------------------------------------------
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-}
-function escapeAttr(s) {
-  return escapeHtml(s);
-}
-
 load();

@@ -1,0 +1,43 @@
+/* Shared by the sidebar and settings. The on-page tools repeat these colours in
+   content-script.js, because they live inside other people's pages.
+   Marker pink is kept for things that are on or can be pressed to act, and for
+   the bracket that shows what an answer is based on. */
+@font-face { font-family: "Atkinson Next"; src: url("../fonts/atkinson-next-latin.woff2") format("woff2"); font-weight: 200 800; }
+@font-face { font-family: "Atkinson Next"; src: url("../fonts/atkinson-next-latin-ext.woff2") format("woff2"); font-weight: 200 800;
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+20A0-20AB, U+20AD-20C0, U+2C60-2C7F, U+A720-A7FF; }
+:root {
+  color-scheme: light dark;
+  --sheet: light-dark(#ffffff, #1a262e);
+  --mist: light-dark(#edf2f5, #24333d);
+  --ink: light-dark(#17242e, #e8eff3);
+  --slate: light-dark(#51626f, #a3b5c0);
+  --rule: light-dark(#cdd8df, #3a4d59);
+  --edge: light-dark(#7d8f9b, #718693); /* borders of things you can type in or press */
+  --marker: light-dark(#c2185b, #ff85ae);
+  --on-marker: light-dark(#ffffff, #2b0615);
+  --alert: light-dark(#a3260f, #ffab98);
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+/* On body, because Chrome gives extension pages their own small body font. */
+body { margin: 0; font: 400 15.5px/1.5 "Atkinson Next", system-ui, sans-serif; background: var(--sheet); color: var(--ink); }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: default; opacity: .55; }
+:focus-visible { outline: 2px solid var(--marker); outline-offset: 2px; }
+a { color: inherit; text-decoration-color: var(--marker); text-underline-offset: 3px; }
+svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+svg.mark { stroke: var(--marker); stroke-width: 3; stroke-linecap: square; stroke-linejoin: miter; }
+
+.field { display: block; width: 100%; padding: 8px 10px; border: 1px solid var(--edge); border-radius: 4px; background: var(--sheet); }
+::placeholder { color: var(--slate); opacity: 1; }
+textarea.field { resize: vertical; line-height: 1.45; }
+.btn { padding: 7px 14px; border: 1px solid var(--edge); border-radius: 4px; background: none; }
+.btn:hover:not(:disabled) { background: var(--mist); }
+.btn.main { background: var(--marker); border-color: var(--marker); color: var(--on-marker); font-weight: 600; }
+.btn.main:hover:not(:disabled) { background: color-mix(in srgb, var(--marker) 86%, var(--ink)); }
+.btn.quiet { border-color: transparent; }
+.btn.danger { color: var(--alert); }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

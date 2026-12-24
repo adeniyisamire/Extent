@@ -1,107 +1,240 @@
-// service-worker.js (ES module). The ONLY context that reads API keys and
-// talks to AI providers. The sidebar and content script never see keys.
-
-import { getSettings, redactSettings } from '../common/storage.js';
+// service-worker.js (ES module). The only context that calls AI providers and
+// the only one that changes projects and conversations.
+import '../common/exam-guard.js';
+import { getSettings, redactSettings, KEYS, db, convoKey, getProjects, getConversation, getActiveProjectId, setActiveProjectId } from '../common/storage.js';
 import { runChat, listProviders } from '../lib/providers/registry.js';
-import { buildSystemMessage } from '../lib/memory/context-builder.js';
+import { buildMessages } from '../lib/memory/context-builder.js';
+import { buildWriteMessages } from '../lib/writing.js';
 
-const CONTENT_SCRIPT = 'src/content/content-script.js';
+const CONTENT_FILES = ['src/common/exam-guard.js', 'src/content/content-script.js'];
+const HIDDEN = 'extent.dockHiddenHosts';
+const WIDTH = 'extent.sidebarWidth';
+const EXAM_MSG = 'Extent is switched off on exam and quiz pages.';
 
-// ---------------------------------------------------------------------------
-// Toolbar click + keyboard command both toggle the sidebar on the active tab.
-// ---------------------------------------------------------------------------
-chrome.action.onClicked.addListener((tab) => {
-  if (tab?.id) toggleSidebar(tab.id);
-});
+// Content scripts can normally read extension storage. Lock it so that only the
+// worker and Extent's own pages can reach keys, projects and conversations.
+const locked = chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
 
-chrome.commands.onCommand.addListener(async (command) => {
+// Per-tab state (sidebar open, its one-time key, a queued task). Survives the
+// worker being put to sleep; gone when the browser closes.
+const tabGet = async (kind, id) => (await chrome.storage.session.get(`${kind}.${id}`))[`${kind}.${id}`];
+const tabSet = (kind, id, value) => chrome.storage.session.set({ [`${kind}.${id}`]: value });
+chrome.tabs.onRemoved.addListener((id) => chrome.storage.session.remove(['open', 'key', 'task'].map((k) => `${k}.${id}`)));
+
+chrome.action.onClicked.addListener((tab) => toggleSidebar(tab));
+chrome.commands.onCommand.addListener(async (command, tab) => {
   if (command !== 'toggle-sidebar') return;
-  const tab = await activeTab();
-  if (tab?.id) toggleSidebar(tab.id);
+  toggleSidebar(tab || (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0]);
 });
 
-async function activeTab() {
-  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-  return tab;
-}
-
-// Try to message the content script; if it isn't there (page predates install,
-// or was reloaded), inject it then retry once. Fails gracefully on pages where
-// injection is forbidden (chrome://, the Web Store, PDF viewer, etc.) — which
-// is exactly the "respect protected environments" behavior we want.
-async function toggleSidebar(tabId) {
+async function toTab(tabId, msg) {
   try {
-    await chrome.tabs.sendMessage(tabId, { type: 'TOGGLE_SIDEBAR' });
+    return await chrome.tabs.sendMessage(tabId, msg, { frameId: 0 });
   } catch {
-    try {
-      await chrome.scripting.executeScript({
-        target: { tabId },
-        files: [CONTENT_SCRIPT],
-      });
-      await chrome.tabs.sendMessage(tabId, { type: 'SHOW_SIDEBAR' });
-    } catch (err) {
-      console.warn('Extent: cannot open here —', err?.message || err);
-    }
+    await chrome.scripting.executeScript({ target: { tabId }, files: CONTENT_FILES });
+    return chrome.tabs.sendMessage(tabId, msg, { frameId: 0 });
+  }
+}
+/** True for exam pages, including quizzes embedded in a frame. */
+async function isExam(tab) {
+  if (extentIsExamPage(tab?.url || '')) return true;
+  if (!tab?.id) return false;
+  try {
+    const frames = await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func: () => location.href, injectImmediately: true });
+    return frames.some((f) => extentIsExamPage(f.result || ''));
+  } catch { return false; }
+}
+async function badge(tabId, title) {
+  await chrome.action.setBadgeText({ tabId, text: 'off' });
+  await chrome.action.setTitle({ tabId, title });
+}
+async function toggleSidebar(tab) {
+  if (!tab?.id) return;
+  if (await isExam(tab)) return badge(tab.id, EXAM_MSG);
+  try { await toTab(tab.id, { type: 'TOGGLE_SIDEBAR' }); }
+  catch { await badge(tab.id, "Your browser doesn't allow extensions on this page."); }
+}
+
+async function uiPrefs(tab) {
+  const s = await getSettings();
+  const local = await chrome.storage.local.get([HIDDEN, WIDTH]);
+  let host = '';
+  try { host = new URL(tab.url).hostname; } catch { /* no host */ }
+  return {
+    showDock: s.showDock && !(local[HIDDEN] || []).includes(host),
+    showSelectionBar: s.showSelectionBar,
+    theme: s.theme, width: local[WIDTH] || 400,
+    open: Boolean(await tabGet('open', tab.id)),
+  };
+}
+
+async function capture(tab) {
+  if (!(await chrome.tabs.get(tab.id)).active) throw new Error('Go back to this tab, then try again.');
+  await toTab(tab.id, { type: 'SET_HIDDEN', hidden: true });
+  try {
+    return await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 80 });
+  } finally {
+    await toTab(tab.id, { type: 'SET_HIDDEN', hidden: false }).catch(() => {});
   }
 }
 
-// ---------------------------------------------------------------------------
-// Message API for the sidebar.
-// ---------------------------------------------------------------------------
-chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  (async () => {
-    try {
-      switch (msg?.type) {
-        case 'GET_SETTINGS_PUBLIC': {
-          const s = await getSettings();
-          sendResponse({ ok: true, settings: redactSettings(s), providers: listProviders() });
-          break;
-        }
-        case 'GET_PAGE_CONTEXT': {
-          const tab = await activeTab();
-          if (!tab?.id) return sendResponse({ ok: false, error: 'No active tab.' });
-          try {
-            const ctx = await chrome.tabs.sendMessage(tab.id, { type: 'EXTRACT_CONTEXT' });
-            sendResponse({ ok: true, context: ctx });
-          } catch {
-            // Inject then retry (page may not have the content script yet).
-            try {
-              await chrome.scripting.executeScript({
-                target: { tabId: tab.id },
-                files: [CONTENT_SCRIPT],
-              });
-              const ctx = await chrome.tabs.sendMessage(tab.id, { type: 'EXTRACT_CONTEXT' });
-              sendResponse({ ok: true, context: ctx });
-            } catch {
-              sendResponse({ ok: false, error: 'This page does not allow context access.' });
-            }
-          }
-          break;
-        }
-        case 'CHAT': {
-          const settings = await getSettings();
-          const system = buildSystemMessage({
-            project: msg.project || null,
-            pageContext: msg.pageContext || null,
-          });
-          const messages = [system, ...(msg.messages || [])];
-          const result = await runChat({ settings, messages });
-          sendResponse({ ok: true, ...result });
-          break;
-        }
-        default:
-          sendResponse({ ok: false, error: 'Unknown message type.' });
-      }
-    } catch (err) {
-      sendResponse({ ok: false, error: err?.message || String(err) });
+// ---- Asking ----------------------------------------------------------------
+// The worker owns each answer: it is written to storage when it finishes even
+// if the user has moved to another page, and any sidebar showing that
+// conversation can follow it live.
+const runs = new Map(); // conversation key -> { stop, text, status }
+const watchers = new Map(); // port -> conversation key
+const tell = (key, event) => { for (const [port, k] of watchers) if (k === key) { try { port.postMessage(event); } catch { /* closed */ } } };
+
+async function ask({ projectId, text, page: wantPage, screen: wantScreen, retry }, tab) {
+  const key = convoKey(projectId);
+  if (runs.has(key)) throw new Error('Extent is still answering in this chat. Stop it first.');
+  const run = { stop: new AbortController(), text: '', status: '' };
+  runs.set(key, run);
+  const status = (s) => { run.status = s; tell(key, { type: 'status', status: s }); };
+  const awake = setInterval(() => chrome.runtime.getPlatformInfo(), 20_000); // Chrome stops idle workers after 30 seconds
+  try {
+    if (await isExam(tab)) throw new Error(EXAM_MSG);
+    if (retry) {
+      const last = (await db.dropErrors(projectId)).at(-1);
+      if (last?.role !== 'user') return;
+      ({ page: wantPage, screen: wantScreen } = last);
+    } else {
+      await db.append(projectId, { role: 'user', content: text, page: Boolean(wantPage), screen: Boolean(wantScreen) });
     }
-  })();
-  return true; // keep the channel open for the async response
+    const basis = []; // what the answer rests on, shown beside it
+    let page = null, image = null;
+    if (wantPage) {
+      status('Reading the page');
+      page = await toTab(tab.id, { type: 'EXTRACT_CONTEXT' }).catch(() => null);
+      if (!page?.text && !page?.selection) throw new Error("Extent can't read any text on this page. Try Screen instead, or turn off Page.");
+    }
+    if (wantScreen) {
+      status('Looking at the screen');
+      image = await capture(tab);
+    }
+    const project = (await getProjects()).find((p) => p.id === projectId) || null;
+    const { messages, partial } = buildMessages({ project, page, image, history: await getConversation(projectId) });
+    if (page) basis.push({ kind: 'page', title: page.title || page.url, url: page.url, partial, selection: Boolean(page.selection) });
+    if (image) basis.push({ kind: 'screen' });
+    if (project && (project.goal || project.notes || project.saved?.length)) basis.push({ kind: 'project', title: project.name, saved: project.saved?.length || 0 });
+    status('Thinking');
+    const r = await runChat({
+      settings: await getSettings(), messages, signal: run.stop.signal,
+      onText: (t) => { run.text += t; run.status = ''; tell(key, { type: 'text', text: t }); },
+    });
+    if (r.text.trim()) {
+      await db.append(projectId, { role: 'assistant', content: r.text, provider: r.provider, model: r.model, fellBack: r.fellBack, cut: r.cut, stopped: r.stopped, interrupted: r.interrupted, basis });
+    } else {
+      await db.append(projectId, { role: 'error', content: 'Stopped before an answer arrived.' });
+    }
+  } catch (e) {
+    await db.append(projectId, { role: 'error', content: e?.message || String(e) });
+  } finally {
+    clearInterval(awake);
+    runs.delete(key);
+    tell(key, { type: 'done' });
+  }
+}
+
+const isOwnPage = (sender) => Boolean(sender.url?.startsWith(chrome.runtime.getURL('')));
+
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== 'chat' || !isOwnPage(port.sender)) return port.disconnect();
+  port.onDisconnect.addListener(() => watchers.delete(port));
+  port.onMessage.addListener(async (m) => {
+    await locked;
+    const key = convoKey(m.projectId);
+    if (m.type === 'WATCH') {
+      watchers.set(port, key);
+      const run = runs.get(key);
+      port.postMessage({ type: 'state', run: run ? { text: run.text, status: run.status } : null });
+    }
+    if (m.type === 'STOP') runs.get(key)?.stop.abort();
+    if (m.type === 'ASK') watchers.set(port, key);
+    if (m.type === 'ASK') ask(m, port.sender.tab).catch((e) => port.postMessage({ type: 'refused', error: e.message, text: m.text }));
+  });
 });
 
-// First-run: open options so the user can configure a provider.
-chrome.runtime.onInstalled.addListener(({ reason }) => {
-  if (reason === 'install') {
-    chrome.tabs.create({ url: chrome.runtime.getURL('src/options/options.html') });
+// ---- Messages --------------------------------------------------------------
+// Callable from any page's content script.
+const PUBLIC = {
+  GET_UI_PREFS: async (_m, tab) => ({ prefs: await uiPrefs(tab) }),
+  HIDE_DOCK_HERE: async (_m, tab) => {
+    const cur = (await chrome.storage.local.get(HIDDEN))[HIDDEN] || [];
+    await chrome.storage.local.set({ [HIDDEN]: [...new Set([...cur, new URL(tab.url).hostname])] });
+  },
+  // The sidebar page only works with a key made here, so that a website can't
+  // put its own copy of the sidebar in a frame and trick someone into using it.
+  OPEN_SIDEBAR: async (_m, tab) => {
+    const key = crypto.randomUUID();
+    await tabSet('key', tab.id, key);
+    await tabSet('open', tab.id, true);
+    return { key };
+  },
+  SET_OPEN: async (m, tab) => tabSet('open', tab.id, Boolean(m.open)),
+  SET_WIDTH: async (m) => chrome.storage.local.set({ [WIDTH]: Math.max(320, Math.min(720, Number(m.width) || 400)) }),
+  QUEUE_TASK: async (m, tab) => {
+    if (m.task !== 'read-screen') throw new Error('Unknown task.');
+    await tabSet('task', tab.id, m.task);
+  },
+  WRITE: async (m) => {
+    const awake = setInterval(() => chrome.runtime.getPlatformInfo(), 20_000);
+    try { return await runChat({ settings: await getSettings(), messages: buildWriteMessages(m) }); }
+    finally { clearInterval(awake); }
+  },
+  KEEP_SELECTION: async (m, tab) => {
+    const id = await getActiveProjectId();
+    const project = (await getProjects()).find((p) => p.id === id);
+    if (!project) throw new Error('Open Extent and choose a project first. Saved text belongs to a project.');
+    await db.keep(id, { text: m.text, url: tab.url, title: tab.title || '' });
+    return { project: project.name };
+  },
+};
+// Callable only from Extent's own pages (sidebar, settings).
+const PRIVATE = {
+  CHECK_KEY: async (m, tab) => ({ valid: Boolean(tab && m.key) && (await tabGet('key', tab.id)) === m.key }),
+  CLOSE_SIDEBAR: async (_m, tab) => { await toTab(tab.id, { type: 'HIDE_SIDEBAR' }); },
+  GET_SETTINGS_PUBLIC: async () => ({ settings: redactSettings(await getSettings()), providers: listProviders() }),
+  TAKE_TASK: async (_m, tab) => {
+    const task = tab && (await tabGet('task', tab.id));
+    if (task) await chrome.storage.session.remove(`task.${tab.id}`);
+    return { task: task || null, tabId: tab?.id ?? null };
+  },
+  SAVE_PROJECT: async (m) => ({ id: await db.saveProject(m.project) }),
+  DELETE_PROJECT: async (m) => { runs.get(convoKey(m.id))?.stop.abort(); await db.deleteProject(m.id); },
+  SELECT_PROJECT: async (m) => setActiveProjectId(m.id),
+  KEEP: async (m) => { await db.keep(m.id, m.item); },
+  UNKEEP: async (m) => { await db.unkeep(m.id, m.savedId); },
+  CLEAR_CHAT: async (m) => {
+    if (runs.has(convoKey(m.id))) throw new Error('Stop the answer first.');
+    await db.clear(m.id);
+  },
+  RESTORE: async (m) => db.restore(m.backup),
+};
+const EXAM_EXEMPT = new Set(['GET_UI_PREFS', 'GET_SETTINGS_PUBLIC', 'SET_OPEN', 'CHECK_KEY', 'TAKE_TASK', 'CLOSE_SIDEBAR']);
+const EXAM_DEEP = new Set(['OPEN_SIDEBAR', 'WRITE']); // worth the extra check of every frame
+
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  (async () => {
+    await locked;
+    const type = msg?.type;
+    const fn = (Object.hasOwn(PUBLIC, type) && PUBLIC[type]) || (isOwnPage(sender) && Object.hasOwn(PRIVATE, type) && PRIVATE[type]);
+    if (!fn) throw new Error('Unknown message type.');
+    if (!EXAM_EXEMPT.has(type) && (EXAM_DEEP.has(type) ? await isExam(sender.tab) : extentIsExamPage(sender.tab?.url || ''))) throw new Error(EXAM_MSG);
+    return fn(msg, sender.tab);
+  })().then((r) => reply({ ok: true, ...r }), (e) => reply({ ok: false, error: e?.message || String(e) }));
+  return true;
+});
+
+// Apply display settings to open tabs straight away.
+chrome.storage.onChanged.addListener(async (changes, area) => {
+  if (area !== 'local' || !(changes[KEYS.SETTINGS] || changes[HIDDEN] || changes[WIDTH])) return;
+  for (const t of await chrome.tabs.query({})) {
+    chrome.tabs.sendMessage(t.id, { type: 'PREFS', prefs: await uiPrefs(t) }, { frameId: 0 }).catch(() => {});
   }
+});
+
+chrome.runtime.onInstalled.addListener(({ reason }) => {
+  if (reason === 'install') chrome.runtime.openOptionsPage();
 });

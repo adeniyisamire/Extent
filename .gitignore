@@ -7,3 +7,4 @@ _selftest.mjs
 # Never commit real keys or exported data
 extent-export.json
 .env
+extent-backup-*.json

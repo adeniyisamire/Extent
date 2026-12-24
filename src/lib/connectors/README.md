@@ -2,7 +2,7 @@
 
 External-platform integrations (Gmail, Outlook, Drive, GitHub, …) plug in here.
 
-## Why none ship "working" in v0.1
+## Why none ship "working" yet
 
 Every OAuth connector needs a client registered **under your own account** with
 the provider:

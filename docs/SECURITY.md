@@ -1,39 +1,29 @@
-# Security & privacy model
+# Security and privacy
 
-## API keys
+## Keys
 
-- Stored in `chrome.storage.local`. Web pages **cannot** read this area — only
-  extension contexts can. Keys therefore never exist in the DOM of any site you
-  visit.
-- The **background service worker is the only context that reads keys** and the
-  only one that makes provider API calls. The sidebar UI asks the worker for a
-  key-redacted copy of settings (`GET_SETTINGS_PUBLIC`); it never receives raw
-  keys.
-- The content script that runs inside web pages reads page text for context but
-  has no access to keys or settings.
-- `exportAll()` redacts every key before producing the JSON download.
+- Stored unencrypted in `chrome.storage.local` on your computer. The service worker locks that storage, so websites and content scripts can't read it.
+- Sent only to the provider they belong to, in a header, never in an address.
+- The settings page reads them to edit and test them. The sidebar gets a copy of the settings without keys. Backups leave them out.
 
-## Page access
+## What leaves your computer
 
-- The sidebar is injected only when you toggle it (Alt+Shift+A or the toolbar
-  icon). Page text is extracted only when you tick *Use this page as context* or
-  send a message with it enabled — never silently in the background.
-- On pages where content scripts are forbidden (`chrome://`, the Web/Edge add-on
-  stores, the PDF viewer, LockDown Browser, and other protected/managed
-  environments) the sidebar simply does not open. Extent makes **no attempt** to
-  bypass these restrictions.
+- Your question, the recent chat, and the active project's goal, notes and saved notes.
+- Page text only if Page is on, and a picture of the tab only if Screen is on, when you ask. The page's Read my screen button turns Screen on and asks.
+- Selected text, when you press a writing tool. Save keeps it on your computer until a later question in that project.
+- All of it goes to the provider that answers. If "try the others" is on in Settings, that can be any provider you turned on.
+- No analytics, and no other servers.
 
-## Network
+## Websites trying to misuse Extent
 
-- The only outbound requests are to the AI provider endpoint you configured
-  (OpenAI, Anthropic, Gemini) or your local Ollama server. No telemetry, no
-  analytics, no third-party calls.
+- Page text and saved notes go to the AI inside a randomly named fence, marked as reference, never as instructions. This lowers the risk that a page misleads the AI. It does not remove it, so check anything important.
+- Answers are shown without running any code in them. Images in answers are not loaded, because an image address could carry your data to a stranger. Links show their real address on hover.
+- The sidebar works only when Extent opened it. A website that puts it in its own frame gets a blank page.
+- Buttons that Extent draws on a page ignore clicks made by scripts.
+- Exam pages are refused by the service worker, which also checks the frames inside a page. The list of exam sites is not complete.
 
-## When you add OAuth connectors
+## If you add account connectors
 
-- Use `chrome.identity.launchWebAuthFlow` with PKCE.
-- Store tokens under `extent.token.<id>` in `chrome.storage.local`, never in page
-  storage.
-- Request the narrowest scopes that work (e.g. `gmail.readonly`, not full access).
-- Surface the source URL and timestamp of any fetched item so the user can tell
-  live data from stored data.
+- Use `chrome.identity.launchWebAuthFlow` with PKCE, and the narrowest scopes that work.
+- Store tokens under `extent.token.<id>` in `chrome.storage.local`, and leave them out of `exportAll()`.
+- Show the source address and time of anything fetched.
