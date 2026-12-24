@@ -27,6 +27,33 @@
       </div>
     </section>
 
+    <section id="google">
+      <div class="about">
+        <h2>Gmail and Calendar</h2>
+        <p>Read-only. Extent looks only when you turn on Mail or Calendar for a question, and what it finds goes to your AI with that question.</p>
+      </div>
+      <div>
+        <div id="googleSetup">
+          <p class="lead">Google only lets an app read mail if it is registered, so you register your own copy once. It is free and takes about ten minutes.</p>
+          <ol>
+            <li><a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener noreferrer">Create a Google project</a>. Any name will do.</li>
+            <li>Turn on the <a href="https://console.cloud.google.com/apis/library/gmail.googleapis.com" target="_blank" rel="noopener noreferrer">Gmail API</a> and the <a href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com" target="_blank" rel="noopener noreferrer">Google Calendar API</a>.</li>
+            <li>Open <a href="https://console.cloud.google.com/auth/audience" target="_blank" rel="noopener noreferrer">Audience</a>. Choose External, leave it in testing, and add your own Gmail address under Test users.</li>
+            <li><a href="https://console.cloud.google.com/auth/clients/create" target="_blank" rel="noopener noreferrer">Create a client</a> of the type Web application. Under Authorized redirect URIs, add this address:
+              <span class="copyline"><code id="redirect"></code><button id="copyRedirect" class="btn">Copy</button></span></li>
+            <li><label>Paste the Client ID here. Leave the client secret alone; Extent never needs it.
+              <input id="clientId" class="field" spellcheck="false" autocomplete="off" placeholder="…apps.googleusercontent.com" /></label></li>
+          </ol>
+        </div>
+        <div id="googleOn">
+          <div class="line"><span><b>Gmail</b><small id="mailState"></small></span><button id="mailBtn" class="btn"></button></div>
+          <div class="line"><span><b>Google Calendar</b><small id="calendarState"></small></span><button id="calendarBtn" class="btn"></button></div>
+          <div class="line"><span class="soft">Set up with your own Google project</span><button id="googleReset" class="btn quiet">Start over</button></div>
+        </div>
+        <p id="googleNote" class="result" role="status"></p>
+      </div>
+    </section>
+
     <section>
       <div class="about"><h2>Display</h2></div>
       <div>

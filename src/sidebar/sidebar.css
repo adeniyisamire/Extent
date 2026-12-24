@@ -23,6 +23,10 @@ header .mark { width: 22px; height: 22px; margin-right: 6px; }
 .answer::after { content: ""; position: absolute; left: 0; top: calc(50% - 1px); width: 8px; height: 2px; background: var(--line); }
 .answer.live::before { border-bottom-color: transparent; }
 .basis { margin: 12px 0 0; color: var(--slate); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+details.items { margin-top: 2px; color: var(--slate); font-size: 13px; }
+details.items summary { width: fit-content; cursor: pointer; font-weight: 600; }
+details.items ul { margin: 4px 0 6px; padding-left: 18px; }
+details.items li { margin: 3px 0; overflow-wrap: anywhere; }
 .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 4px 0 0 -8px; }
 .acts button { padding: 4px 8px; border: 0; border-radius: 4px; background: none; color: var(--slate); font-size: 13px; font-weight: 600; }
 .acts button:hover:not(:disabled) { background: var(--mist); color: var(--ink); }
@@ -76,7 +80,7 @@ footer { padding: 0 12px 12px; }
 .composer:focus-within { border-color: var(--marker); box-shadow: 0 0 0 1px var(--marker); }
 #input { display: block; width: 100%; max-height: 180px; padding: 11px 12px 4px; border: 0; background: none; resize: none; line-height: 1.45; }
 #input:focus { outline: none; }
-.controls { display: flex; align-items: center; gap: 4px; padding: 6px; }
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px; }
 .attach { display: flex; align-items: center; gap: 6px; padding: 5px 10px 5px 7px; border: 1px solid transparent; border-radius: 4px; background: none; color: var(--slate); font-size: 14px; }
 .attach:hover { background: var(--mist); }
 .attach[aria-pressed="true"] { border-color: var(--marker); color: var(--marker); font-weight: 600; }

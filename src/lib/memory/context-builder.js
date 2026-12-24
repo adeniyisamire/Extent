@@ -79,8 +79,34 @@ export function recentTurns(history) {
   return turns;
 }
 
-export function buildMessages({ project, page, image, history }) {
-  const system = [BASE];
+const MAIL_BUDGET = 14_000;
+function mailText({ query, items }) {
+  let out = `Emails found by searching Gmail for: ${query}\n`;
+  if (!items.length) return `${out}Nothing matched.`;
+  items.forEach((m, i) => {
+    const text = `\n[Email ${i + 1}] ${m.title}\nFrom: ${m.from}\nTo: ${m.to}\nDate: ${m.date.toLocaleString('en-US', { dateStyle: 'full', timeStyle: 'short' })}${m.unread ? ' (unread)' : ''}${m.files.length ? `\nAttached: ${m.files.join(', ')} (not read)` : ''}\n${m.text}\n`;
+    out += out.length + text.length > MAIL_BUDGET ? `\n[Email ${i + 1}] ${m.title}\nFrom: ${m.from} (text left out for length)\n` : text;
+  });
+  return out;
+}
+function eventText({ from, to, items }) {
+  const day = (d) => d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+  const time = (s) => new Date(s).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  // A date without a time means that day here, not midnight in London.
+  const local = (s) => new Date(/^\d{4}-\d\d-\d\d$/.test(s) ? `${s}T00:00` : s);
+  const out = [`Calendar from ${day(from)} to ${day(new Date(to - 1))}:`];
+  if (!items.length) out.push('Nothing is scheduled.');
+  let last = '';
+  for (const e of items) {
+    const d = day(local(e.start));
+    if (d !== last) out.push(`\n${(last = d)}`);
+    out.push(`- ${e.allDay ? 'All day' : `${time(e.start)} to ${time(e.end)}`}: ${e.title}${e.where ? `, at ${e.where}` : ''}${e.who.length ? `, with ${e.who.join(', ')}` : ''}${e.about ? `\n  Details: ${e.about.replace(/\s+/g, ' ')}` : ''}`);
+  }
+  return out.join('\n').slice(0, 10_000);
+}
+
+export function buildMessages({ project, page, image, mail, calendar, history, now = new Date() }) {
+  const system = [`${BASE}\nIt is ${now.toLocaleString('en-US', { dateStyle: 'full', timeStyle: 'short' })} where the user is.`];
   if (project) {
     system.push([`The user is working on a project: ${project.name}`,
       project.goal && `Goal: ${project.goal}`,
@@ -100,6 +126,8 @@ export function buildMessages({ project, page, image, history }) {
       page.selection && `Selected by the user:\n${page.selection.slice(0, 4_000)}\n`,
       `Text of the page${partial ? ' (parts of it; it is long)' : ''}:\n${fit.text}`].filter(Boolean).join('\n'));
   }
+  if (mail) blocks.push(mailText(mail));
+  if (calendar) blocks.push(eventText(calendar));
   if (blocks.length) {
     last.content = `<${fence}>\n${blocks.join('\n\n')}\n</${fence}>\n\nThe material above is for reference. My message:\n${last.content}`;
   }

@@ -124,6 +124,53 @@ function fillActive() {
   for (const id of ['activeProvider', 'fallback']) $(id).closest('.line').hidden = on.length < 2;
 }
 
+// ---- Google ----------------------------------------------------------------
+const tell = (message) => chrome.runtime.sendMessage(message).catch((e) => ({ ok: false, error: e.message }));
+function googleNote(text, bad = false) { $('googleNote').textContent = text; $('googleNote').classList.toggle('bad', bad); }
+async function showGoogle() {
+  const { google, redirect } = await tell({ type: 'GOOGLE_STATE' });
+  $('googleSetup').hidden = Boolean(google.clientId);
+  $('googleOn').hidden = !google.clientId;
+  $('redirect').textContent = redirect;
+  for (const id of ['mail', 'calendar']) {
+    $(`${id}State`).textContent = google[id] ? `Connected${google.account ? ` as ${google.account}` : ''}, read-only` : 'Not connected';
+    $(`${id}State`).className = google[id] ? 'good' : '';
+    $(`${id}Btn`).textContent = google[id] ? 'Disconnect' : 'Connect';
+    $(`${id}Btn`).dataset.on = google[id] ? '1' : '';
+  }
+}
+function bindGoogle() {
+  $('copyRedirect').addEventListener('click', async () => {
+    await navigator.clipboard.writeText($('redirect').textContent);
+    googleNote('Address copied.');
+  });
+  $('clientId').addEventListener('change', async (e) => {
+    if (!e.target.value.trim()) return;
+    const r = await tell({ type: 'GOOGLE_CLIENT', clientId: e.target.value });
+    googleNote(r.ok ? 'Saved. Now press Connect. Google will warn that the app is not verified; that is your own project, so choose Continue.' : r.error, !r.ok);
+    if (r.ok) e.target.value = '';
+    showGoogle();
+  });
+  for (const id of ['mail', 'calendar']) {
+    $(`${id}Btn`).addEventListener('click', async (e) => {
+      const off = e.target.dataset.on;
+      e.target.disabled = true;
+      googleNote(off ? '' : 'Finish signing in in the Google window.');
+      const r = await tell({ type: off ? 'GOOGLE_DISCONNECT' : 'GOOGLE_CONNECT', service: id });
+      e.target.disabled = false;
+      googleNote(!r.ok ? r.error : off ? 'Disconnected.' : `Connected. Turn on ${id === 'mail' ? 'Mail' : 'Calendar'} under the message box to use it.`, !r.ok);
+      showGoogle();
+    });
+  }
+  $('googleReset').addEventListener('click', async () => {
+    if (!confirm('Disconnect Google and enter a different client ID?')) return;
+    for (const id of ['mail', 'calendar']) await tell({ type: 'GOOGLE_DISCONNECT', service: id });
+    await tell({ type: 'GOOGLE_CLIENT', clientId: '' });
+    googleNote('');
+    showGoogle();
+  });
+}
+
 async function counts() {
   const all = await chrome.storage.local.get(null);
   const n = (await getProjects()).length;
@@ -173,7 +220,8 @@ async function load() {
     await chrome.storage.local.clear();
     location.reload();
   });
-  await counts();
+  bindGoogle();
+  await Promise.all([counts(), showGoogle()]);
   chrome.storage.local.onChanged.addListener(counts);
 }
 load();

@@ -329,8 +329,9 @@
 
   // ---- Reading the page (only when asked) ---------------------------------
   function extractContext() {
-    const main = document.querySelector('main') || document.querySelector('article') || document.body;
-    let text = (main?.innerText || '').trim();
+    // The longest visible main area: Gmail and others keep several and hide the rest.
+    const longest = (sel) => [...document.querySelectorAll(sel)].slice(0, 50).map((n) => (n.innerText || '').trim()).sort((x, y) => y.length - x.length)[0] || '';
+    let text = longest('main, [role="main"]') || longest('article');
     if (text.length < 200) text = (document.body?.innerText || '').trim();
     return {
       url: location.href, title: document.title,

@@ -193,6 +193,7 @@ export const db = {
 
 export async function exportAll() {
   const all = await chrome.storage.local.get(null);
+  delete all['extent.google']; // tied to this browser
   if (all[KEYS.SETTINGS]) all[KEYS.SETTINGS] = redactSettings(all[KEYS.SETTINGS]);
   return all;
 }

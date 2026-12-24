@@ -4,6 +4,8 @@ import '../common/exam-guard.js';
 import { getSettings, redactSettings, KEYS, db, convoKey, getProjects, getConversation, getActiveProjectId, setActiveProjectId } from '../common/storage.js';
 import { runChat, listProviders } from '../lib/providers/registry.js';
 import { buildMessages } from '../lib/memory/context-builder.js';
+import { lookupMessages, readLookup, looseSearch } from '../lib/memory/lookup.js';
+import { googleState, setClientId, connect, disconnect, findMail, findEvents } from '../lib/google.js';
 import { buildWriteMessages } from '../lib/writing.js';
 
 const CONTENT_FILES = ['src/common/exam-guard.js', 'src/content/content-script.js'];
@@ -86,7 +88,32 @@ const runs = new Map(); // conversation key -> { stop, text, status }
 const watchers = new Map(); // port -> conversation key
 const tell = (key, event) => { for (const [port, k] of watchers) if (k === key) { try { port.postMessage(event); } catch { /* closed */ } } };
 
-async function ask({ projectId, text, page: wantPage, screen: wantScreen, retry }, tab) {
+/** Finds the emails and events that a question is about. */
+async function lookUp({ mail, calendar }, question, history, status, signal) {
+  const on = await googleState();
+  if ((mail && !on.mail) || (calendar && !on.calendar)) throw new Error('That Google account is no longer connected. Connect it in Settings.');
+  status('Working out what to look for');
+  const r = await runChat({ settings: await getSettings(), messages: lookupMessages({ question, history, mail, calendar }), signal });
+  if (r.stopped) return {};
+  const plan = readLookup(r.text, { question });
+  const found = {};
+  if (mail) {
+    status(`Searching Gmail for: ${plan.mail}`);
+    found.mail = { query: plan.mail, items: await findMail(plan.mail) };
+    const loose = looseSearch(question);
+    if (!found.mail.items.length && loose !== plan.mail) {
+      status(`Nothing yet. Trying: ${loose}`);
+      found.mail = { query: loose, items: await findMail(loose) };
+    }
+  }
+  if (calendar) {
+    status('Reading your calendar');
+    found.calendar = { from: plan.from, to: plan.to, items: await findEvents(plan.from, plan.to) };
+  }
+  return found;
+}
+
+async function ask({ projectId, text, page: wantPage, screen: wantScreen, mail: wantMail, calendar: wantCalendar, retry }, tab) {
   const key = convoKey(projectId);
   if (runs.has(key)) throw new Error('Extent is still answering in this chat. Stop it first.');
   const run = { stop: new AbortController(), text: '', status: '' };
@@ -98,9 +125,9 @@ async function ask({ projectId, text, page: wantPage, screen: wantScreen, retry 
     if (retry) {
       const last = (await db.dropErrors(projectId)).at(-1);
       if (last?.role !== 'user') return;
-      ({ page: wantPage, screen: wantScreen } = last);
+      ({ page: wantPage, screen: wantScreen, mail: wantMail, calendar: wantCalendar } = last);
     } else {
-      await db.append(projectId, { role: 'user', content: text, page: Boolean(wantPage), screen: Boolean(wantScreen) });
+      await db.append(projectId, { role: 'user', content: text, page: Boolean(wantPage), screen: Boolean(wantScreen), mail: Boolean(wantMail), calendar: Boolean(wantCalendar) });
     }
     const basis = []; // what the answer rests on, shown beside it
     let page = null, image = null;
@@ -113,10 +140,16 @@ async function ask({ projectId, text, page: wantPage, screen: wantScreen, retry 
       status('Looking at the screen');
       image = await capture(tab);
     }
+    const history = await getConversation(projectId);
+    const { mail, calendar } = wantMail || wantCalendar
+      ? await lookUp({ mail: wantMail, calendar: wantCalendar }, history.findLast((m) => m.role === 'user').content, history, status, run.stop.signal) : {};
     const project = (await getProjects()).find((p) => p.id === projectId) || null;
-    const { messages, partial } = buildMessages({ project, page, image, history: await getConversation(projectId) });
+    const { messages, partial } = buildMessages({ project, page, image, mail, calendar, history });
     if (page) basis.push({ kind: 'page', title: page.title || page.url, url: page.url, partial, selection: Boolean(page.selection) });
     if (image) basis.push({ kind: 'screen' });
+    const links = (items) => items.map((x) => ({ title: x.title, url: x.url }));
+    if (mail) basis.push({ kind: 'mail', title: mail.query, items: links(mail.items) });
+    if (calendar) basis.push({ kind: 'calendar', from: calendar.from.getTime(), to: calendar.to.getTime() - 1, items: links(calendar.items) });
     if (project && (project.goal || project.notes || project.saved?.length)) basis.push({ kind: 'project', title: project.name, saved: project.saved?.length || 0 });
     status('Thinking');
     const r = await runChat({
@@ -210,9 +243,13 @@ const PRIVATE = {
     if (runs.has(convoKey(m.id))) throw new Error('Stop the answer first.');
     await db.clear(m.id);
   },
+  GOOGLE_STATE: async () => ({ google: await googleState(), redirect: chrome.identity.getRedirectURL() }),
+  GOOGLE_CLIENT: async (m) => setClientId(m.clientId),
+  GOOGLE_CONNECT: async (m) => connect(m.service),
+  GOOGLE_DISCONNECT: async (m) => disconnect(m.service),
   RESTORE: async (m) => db.restore(m.backup),
 };
-const EXAM_EXEMPT = new Set(['GET_UI_PREFS', 'GET_SETTINGS_PUBLIC', 'SET_OPEN', 'CHECK_KEY', 'TAKE_TASK', 'CLOSE_SIDEBAR']);
+const EXAM_EXEMPT = new Set(['GET_UI_PREFS', 'GET_SETTINGS_PUBLIC', 'SET_OPEN', 'GOOGLE_STATE', 'CHECK_KEY', 'TAKE_TASK', 'CLOSE_SIDEBAR']);
 const EXAM_DEEP = new Set(['OPEN_SIDEBAR', 'WRITE']); // worth the extra check of every frame
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {

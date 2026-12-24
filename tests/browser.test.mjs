@@ -284,6 +284,94 @@ test('settings save themselves, and a backup restores without keys', async () =>
   await o.waitForSelector('#dataNote.bad');
   await o.close();
 });
+/** A pretend Google, put inside the worker. */
+async function fakeGoogle() {
+  await sw.evaluate(() => {
+    const g = globalThis.g = { calls: [], flows: [], grant: true, silent: true, token: 1 };
+    const real = globalThis.realFetch ||= globalThis.fetch;
+    const json = (o, status = 200) => new Response(JSON.stringify(o), { status });
+    const b64 = (s) => btoa(unescape(encodeURIComponent(s))).replace(/\+/g, '-').replace(/\//g, '_');
+    chrome.identity.launchWebAuthFlow = async ({ url, interactive }) => {
+      const q = new URL(url).searchParams;
+      g.flows.push({ interactive: Boolean(interactive), scope: q.get('scope'), prompt: q.get('prompt') });
+      if (!interactive && !g.silent) throw new Error('User interaction required.');
+      return `${q.get('redirect_uri')}#${new URLSearchParams({ state: q.get('state'), access_token: `T${++g.token}`, expires_in: '3600', scope: g.grant ? q.get('scope') : 'openid' })}`;
+    };
+    globalThis.fetch = async (input, init) => {
+      const url = new URL(input);
+      if (!/googleapis\.com$/.test(url.hostname)) return real(input, init);
+      g.calls.push({ path: url.pathname, q: url.searchParams.get('q'), method: init?.method || 'GET', auth: init?.headers?.Authorization });
+      if (url.pathname === '/revoke') return json({});
+      if (g.expire) { g.expire = false; return json({ error: { message: 'expired' } }, 401); }
+      if (url.pathname.endsWith('/profile')) return json({ emailAddress: 'sam@example.org' });
+      if (url.pathname.endsWith('/messages')) return json(url.searchParams.get('q').startsWith('from:nobody') ? {} : { messages: [{ id: 'm1' }] });
+      if (url.pathname.endsWith('/m1')) return json({ id: 'm1', threadId: 't1', internalDate: '1798000000000', payload: { mimeType: 'text/plain', headers: [{ name: 'Subject', value: 'Levee inspection' }, { name: 'From', value: 'Dana' }], body: { data: b64('The inspection is on Tuesday at 3.') } } });
+      return json({ summary: 'sam@example.org', items: [{ summary: 'Council briefing', start: { dateTime: '2026-12-24T09:00:00-08:00' }, end: { dateTime: '2026-12-24T10:00:00-08:00' }, htmlLink: 'https://www.google.com/calendar/event?eid=1' }] });
+    };
+  });
+}
+const google = (fn) => sw.evaluate(fn);
+test('Google: set up, connect, and answer from mail and calendar with links to both', async () => {
+  await fakeGoogle();
+  const o = await ctx.newPage();
+  await o.goto(`chrome-extension://${id}/src/options/options.html`);
+  assert.match(await o.textContent('#redirect'), new RegExp(`^https://${id}\\.chromiumapp\\.org/$`));
+  await o.fill('#clientId', 'not an id'); await o.press('#clientId', 'Tab');
+  await o.waitForSelector('#googleNote.bad');
+  await o.fill('#clientId', '123-abc.apps.googleusercontent.com'); await o.press('#clientId', 'Tab');
+  await o.waitForSelector('#mailBtn');
+  await google(() => { g.grant = false; });
+  await o.click('#mailBtn');
+  await o.waitForSelector('#googleNote.bad:has-text("ticked")');
+  assert.equal(await o.textContent('#mailState'), 'Not connected');
+  await google(() => { g.grant = true; });
+  await o.click('#mailBtn');
+  await o.waitForSelector('#mailState:has-text("Connected as sam@example.org")');
+
+  const { p, f } = await open('/google');
+  assert.equal(await f.isVisible('#attachCalendar'), false, 'only what is connected is offered');
+  await o.bringToFront(); await o.click('#calendarBtn');
+  await o.waitForSelector('#calendarState:has-text("Connected")');
+  await p.bringToFront();
+  await f.waitForSelector('#attachCalendar', { state: 'visible' });
+  await f.click('#attachMail'); await f.click('#attachCalendar');
+  await ask(f, 'When is the levee inspection?'); await answered(f, 'Echo: When is the levee inspection?');
+  const sent = asked.at(-1).at(-1).content;
+  assert.ok(sent.includes('Tuesday at 3') && sent.includes('Council briefing'));
+  const last = f.locator('.answer').last();
+  assert.match(await last.locator('.basis').textContent(), /1 email from the Gmail search “.*”, 1 event in your calendar, .*project/);
+  await last.locator('summary').click();
+  assert.deepEqual(await last.locator('details a').evaluateAll((a) => a.map((x) => x.href)), ['https://mail.google.com/mail/u/0/#all/t1', 'https://www.google.com/calendar/event?eid=1']);
+  const calls = await google(() => g.calls);
+  assert.ok(calls.every((c) => c.method === 'GET' && c.auth), 'Extent only ever reads');
+  assert.ok((await google(() => g.flows)).every((x) => /^(https:\/\/www\.googleapis\.com\/auth\/(gmail|calendar\.events)\.readonly ?)+$/.test(x.scope)));
+  await o.close(); await p.close();
+});
+test('Google: an expired sign-in renews itself, and says what to do when it cannot', async () => {
+  const { p, f } = await open('/renew');
+  await f.click('#attachMail');
+  await google(() => { g.flows = []; g.expire = true; });
+  await ask(f, 'levee one'); await answered(f, 'Echo: levee one');
+  assert.deepEqual(await google(() => g.flows.map((x) => [x.interactive, x.prompt])), [[false, 'none']]);
+  await google(() => { g.expire = true; g.silent = false; });
+  await ask(f, 'levee two');
+  await f.waitForSelector('.trouble:has-text("sign in again") button:has-text("Open Settings")');
+  await p.close();
+});
+test('Google: passes stay off the disk and out of backups, and disconnecting revokes them', async () => {
+  await google(() => { g.silent = true; });
+  const disk = await sw.evaluate(async () => JSON.stringify(await chrome.storage.local.get(null)));
+  assert.ok(!/"T\d+"/.test(disk));
+  const o = await ctx.newPage();
+  await o.goto(`chrome-extension://${id}/src/options/options.html`);
+  const [file] = await Promise.all([o.waitForEvent('download'), o.click('#export')]);
+  assert.ok(!(await readFile(await file.path(), 'utf8')).includes('googleusercontent'));
+  await o.click('#mailBtn'); await o.waitForSelector('#mailState:has-text("Not connected")');
+  await o.click('#calendarBtn'); await o.waitForSelector('#calendarState:has-text("Not connected")');
+  await until(() => google(() => g.calls.some((c) => c.path === '/revoke')), 'the pass to be revoked');
+  assert.deepEqual(await sw.evaluate(() => chrome.storage.session.get('googlePass')), {});
+  await o.close();
+});
 test('after an update, tabs that are already open work without a refresh', async () => {
   await sw.evaluate(async () => { const k = 'extent.settings'; const s = (await chrome.storage.local.get(k))[k]; await chrome.storage.local.set({ [k]: { ...s, theme: 'light' } }); });
   const p = await visit('/open-before');

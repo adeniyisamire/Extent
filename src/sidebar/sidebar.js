@@ -14,6 +14,7 @@ const STARTERS = [
   ['Explain it in plain words', 'Explain this page in plain words to someone new to the subject.'],
 ];
 const NEXT = ['What should I do next?', 'Given this page and the goal of my project, what should I do next?'];
+const ATTACH = ['attachPage', 'attachScreen', 'attachMail', 'attachCalendar'];
 const SAVE_LIMIT = 4_000;
 
 let projects = [];
@@ -21,6 +22,7 @@ let activeId = null;
 let history = [];
 let ready = true; // an AI is set up
 let live = null; // { text, node } while an answer is arriving
+let google = {}; // which Google services are connected
 let port = null;
 let lost = false; // the last question has no answer and none is coming
 
@@ -58,10 +60,23 @@ async function copy(text) {
 const say = (text) => { $('status').textContent = text; };
 
 // ---- Conversation ----------------------------------------------------------
+const count = (n, word) => `${n || 'no'} ${word}${n === 1 ? '' : 's'}`;
+const days = (from, to) => new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }).formatRange(from, to);
+/** The emails and events an answer was given, each a link to the original. */
+function itemList(m) {
+  const items = (m.basis || []).flatMap((b) => b.items || []);
+  if (!items.length) return [];
+  return [el('details', 'items', el('summary', '', `Show ${items.length === 1 ? 'it' : `all ${items.length}`}`), el('ul', '', ...items.map((x) => {
+    if (!/^https:\/\//.test(x.url)) return el('li', '', x.title);
+    return el('li', '', Object.assign(el('a', '', x.title), { href: x.url, target: '_blank', rel: 'noopener noreferrer' }));
+  })))];
+}
 function basisText(m) {
   const parts = (m.basis || []).map((b) => {
     if (b.kind === 'page') return `${b.selection ? 'your selection and ' : ''}${b.partial ? 'parts of ' : ''}“${b.title}”`;
     if (b.kind === 'screen') return 'your screen';
+    if (b.kind === 'mail') return `${count(b.items.length, 'email')} from the Gmail search “${b.title}”`;
+    if (b.kind === 'calendar') return `${count(b.items.length, 'event')} in your calendar, ${days(b.from, b.to)}`;
     return `project “${b.title}”${b.saved ? ` with ${b.saved} saved ${b.saved === 1 ? 'note' : 'notes'}` : ''}`;
   });
   // Page and screen can be checked by the user, so only they count as grounding.
@@ -72,8 +87,8 @@ function basisText(m) {
 }
 function answer(m) {
   const body = el('div', 'text', markdown(m.content));
-  const node = el('article', `answer${m.basis?.length ? ' grounded' : ''}`, body);
-  if (m.role === 'assistant' && m.basis) node.append(el('p', 'basis', basisText(m)));
+  const node = el('article', `answer${m.basis?.some((b) => !b.items || b.items.length) ? ' grounded' : ''}`, body);
+  if (m.role === 'assistant' && m.basis) node.append(el('p', 'basis', basisText(m)), ...itemList(m));
   node.append(el('div', 'acts',
     button('Copy', async (b) => flash(b, (await copy(m.content)) ? 'Copied' : "Couldn't copy")),
     button('Save', (b) => keep(b, m))));
@@ -105,6 +120,8 @@ function start() {
   node.append(el('h2', '', p ? `Start on ${p.name}` : 'What do you want to know about this page?'),
     el('p', '', p?.goal || 'Turn on Page or Screen below when a question is about what you are looking at. Extent reads nothing until you ask.'));
   for (const [label, prompt] of p ? [...STARTERS, NEXT] : STARTERS) node.append(button(label, () => { attach('attachPage', true); ask(prompt); }, 'starter'));
+  if (google.mail) node.append(button('What needs a reply?', () => { only('attachMail'); ask('Which of my unread or recent emails need a reply from me? Say what each one wants and by when.'); }, 'starter'));
+  if (google.calendar) node.append(button('What is on today?', () => { only('attachCalendar'); ask('What is on my calendar today, and what should I prepare?'); }, 'starter'));
   return node;
 }
 function render() {
@@ -181,10 +198,11 @@ function ask(text) {
   setLive({ text: '' });
   $('log').scrollTop = $('log').scrollHeight;
   lost = false;
-  post({ type: 'ASK', projectId: activeId, text, page: isOn('attachPage'), screen: isOn('attachScreen') });
+  post({ type: 'ASK', projectId: activeId, text, page: isOn('attachPage'), screen: isOn('attachScreen'), mail: isOn('attachMail'), calendar: isOn('attachCalendar') });
   return true;
 }
 const isOn = (id) => $(id).getAttribute('aria-pressed') === 'true';
+const only = (id) => ATTACH.forEach((x) => attach(x, x === id));
 const attach = (id, on) => $(id).setAttribute('aria-pressed', String(on));
 
 // ---- Projects --------------------------------------------------------------
@@ -260,6 +278,13 @@ async function applySettings() {
   document.documentElement.dataset.theme = r.settings.theme;
   ready = r.providers.some(({ id, needsKey }) => r.settings.providers[id].enabled && (!needsKey || r.settings.providers[id].hasKey));
 }
+async function applyGoogle() {
+  google = (await send({ type: 'GOOGLE_STATE' })).google || {};
+  for (const [id, on] of [['attachMail', google.mail], ['attachCalendar', google.calendar]]) {
+    $(id).hidden = !on;
+    if (!on) attach(id, false);
+  }
+}
 function grow() {
   $('input').style.height = 'auto';
   $('input').style.height = `${Math.min($('input').scrollHeight, 180)}px`;
@@ -276,7 +301,7 @@ function bind() {
     e.preventDefault();
     if (!live) submit();
   });
-  for (const id of ['attachPage', 'attachScreen']) $(id).addEventListener('click', () => attach(id, !isOn(id)));
+  for (const id of ATTACH) $(id).addEventListener('click', () => attach(id, !isOn(id)));
   $('project').addEventListener('change', (e) => choose(e.target.value));
   $('closeBtn').addEventListener('click', () => send({ type: 'CLOSE_SIDEBAR' }));
   const menu = (id, go) => $(id).addEventListener('click', () => { $('menu').hidePopover(); go(); });
@@ -305,6 +330,7 @@ function bind() {
       fillProjects();
       if (editing) renderSaved();
     }
+    if (c['extent.google']) { await applyGoogle(); render(); }
     if (c[KEYS.SETTINGS]) { await applySettings(); render(); }
   });
 }
@@ -328,7 +354,7 @@ async function init() {
   // Opened by a website instead of by Extent: stay blank.
   if (!(await send({ type: 'CHECK_KEY', key: hash.get('k') })).valid) return;
   bind();
-  await applySettings();
+  await Promise.all([applySettings(), applyGoogle()]);
   [projects, activeId] = await Promise.all([getProjects(), getActiveProjectId()]);
   if (!project()) activeId = null;
   fillProjects();
