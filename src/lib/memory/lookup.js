@@ -15,6 +15,7 @@ inbox is it its latest mail mails me mention mentioned message messages my new n
 this to was we were what when where which who whom whose why will with would write wrote you your find need needs reply replies respond answer summarize summary say says said
 last next week weeks month months year yesterday today tonight tomorrow morning afternoon evening unread wants want read all other person people
 monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october november december
+am free busy available calendar schedule scheduled event events agenda plan plans planned soon back still yet already lately ever today's tomorrow's going happening prepare
 anything something everything important urgent just please help know think look check see time date day days`.split(/\s+/));
 /** The names and topics in a question. */
 const topics = (q) => [...new Set((q.match(/[\p{L}\p{N}][\p{L}\p{N}'’&.-]*[\p{L}\p{N}]/gu) || []).map((w) => w.replace(/['’]s$/, '')).filter((w) => w.length > 1 && !STOP.has(w.toLowerCase())))].slice(0, 6);

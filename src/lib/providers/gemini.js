@@ -19,6 +19,7 @@ export async function chat({ config, messages, signal, onText }) {
   }, config.model);
   let cut = false;
   for await (const e of events(res)) {
+    onText(''); // still working, even if only thinking
     if (e.error) throw new ProviderError(`Gemini stopped: ${e.error.message}`);
     if (e.promptFeedback?.blockReason) throw new ProviderError(`Gemini declined this request (${e.promptFeedback.blockReason}).`);
     const c = e.candidates?.[0];

@@ -19,6 +19,7 @@ export async function chat({ config, messages, signal, onText }) {
   }, config.model);
   let cut = false;
   for await (const e of events(res)) {
+    onText(''); // still working, even if only thinking
     if (e.error) throw new ProviderError(`OpenAI stopped: ${e.error.message}`);
     const c = e.choices?.[0];
     if (c?.delta?.content) onText(c.delta.content);

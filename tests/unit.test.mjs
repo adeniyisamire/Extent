@@ -122,6 +122,26 @@ test('exam pages are recognised, ordinary ones are not', () => {
   for (const u of ['https://school.instructure.com/courses/1/pages/notes', 'https://example.com/quiz-tips', 'nonsense']) assert.ok(!extentIsExamPage(u), u);
 });
 
+test('Ollama: leaves out models that cannot chat, and makes room for long pages', async () => {
+  const { listModels } = await import('../src/lib/providers/ollama.js');
+  globalThis.fetch = async () => new Response(JSON.stringify({ models: [{ name: 'nomic-embed-text:latest', size: 9e9, details: { family: 'nomic-bert' } }, { name: 'llama3.2:1b', size: 1.3e9 }, { name: 'gemma3:4b', size: 3.3e9 }] }));
+  assert.deepEqual(await listModels({}), ['gemma3:4b', 'llama3.2:1b']);
+  const calls = server({ ollama: () => drip(STREAMS.ollama) });
+  await runChat({ settings: settings('ollama'), messages, limits: LIMITS });
+  await runChat({ settings: settings('ollama'), messages: [{ role: 'user', content: 'x'.repeat(24_000) }], limits: LIMITS });
+  assert.deepEqual(calls.map((c) => c.body.options.num_ctx), [8_192, 16_384]);
+});
+test('a model that thinks for a long time is not cut off', async () => {
+  server({ anthropic: () => new Response(new ReadableStream({
+    async start(c) {
+      const put = (x) => c.enqueue(new TextEncoder().encode(sse(x)));
+      for (let i = 0; i < 6; i++) { put({ type: 'content_block_delta', delta: { type: 'thinking_delta', thinking: 'hm' } }); await new Promise((r) => setTimeout(r, 40)); }
+      put({ type: 'content_block_delta', delta: { type: 'text_delta', text: 'Done' } }); c.close();
+    },
+  })) });
+  assert.equal((await runChat({ settings: settings('anthropic'), messages, limits: LIMITS })).text, 'Done');
+});
+
 const NOW = new Date(2026, 11, 24, 12, 0); // a Thursday
 const look = (reply, question) => readLookup(reply, { question, now: NOW });
 const range = (r) => [isoDay(r.from), isoDay(r.to)]; // the second day is not included
@@ -158,6 +178,7 @@ test('the AI is asked only when it is needed', () => {
   const need = (question, on) => needsAi({ question, now: NOW, ...on });
   assert.equal(need('What is on my calendar today, and what should I prepare?', { calendar: true }), false);
   assert.equal(need('Which of my unread or recent emails need a reply from me? Say what each one wants and by when.', { mail: true }), false);
+  assert.equal(need('Which emails need a reply this week, and am I free?', { mail: true, calendar: true }), false);
   assert.equal(need('Did Acme send the invoice?', { mail: true }), true);
   assert.equal(need('Did I decide on a market stall?', { calendar: true }), false);
   assert.equal(need('Am I free on January 9?', { calendar: true }), true);

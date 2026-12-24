@@ -26,6 +26,7 @@ export async function chat({ config, messages, signal, onText }) {
   }, config.model);
   let cut = false;
   for await (const e of events(res)) {
+    onText(''); // still working, even if only thinking
     if (e.type === 'error') throw new ProviderError(`Anthropic stopped: ${e.error?.message || 'unknown error'}`, e.error?.type === 'overloaded_error' ? 529 : 0);
     if (e.type === 'content_block_delta' && e.delta?.type === 'text_delta') onText(e.delta.text);
     if (e.type === 'message_delta' && e.delta?.stop_reason === 'max_tokens') cut = true;

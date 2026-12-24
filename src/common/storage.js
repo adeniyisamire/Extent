@@ -46,8 +46,8 @@ export const DEFAULT_SETTINGS = {
     ollama: {
       enabled: false,
       endpoint: 'http://localhost:11434',
-      model: 'llama3.1',
-      models: ['llama3.1', 'qwen2.5', 'mistral'],
+      model: 'gemma3:4b', // small, and can see images
+      models: ['gemma3:4b', 'qwen3.5:4b', 'llama3.1'],
     },
   },
 };

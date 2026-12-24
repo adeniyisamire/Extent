@@ -10,7 +10,8 @@ import { ProviderError } from './util.js';
 export const PROVIDERS = { openai, anthropic, gemini, ollama };
 export const listProviders = () => Object.values(PROVIDERS).map((p) => p.meta);
 
-const LIMITS = { first: 120_000, idle: 60_000, retry: 1_500 }; // milliseconds
+// A model on the user's own computer may need minutes to load and read a page.
+const LIMITS = { first: 120_000, slowFirst: 600_000, idle: 60_000, retry: 1_500 }; // milliseconds
 const RETRY = new Set([429, 500, 502, 503, 504, 529]);
 
 /** Providers to try, in order: the main one, then the others if fallback is on. */
@@ -59,12 +60,12 @@ async function withTimeouts(mod, args, limits, onText) {
     clearTimeout(id);
     id = setTimeout(() => timer.abort(new ProviderError(`${mod.meta.label} stopped responding.`)), ms);
   };
-  arm(limits.first);
+  arm(mod.meta.slow ? limits.slowFirst ?? limits.first : limits.first);
   try {
     return await mod.chat({
       ...args,
       signal: args.signal ? AbortSignal.any([args.signal, timer.signal]) : timer.signal,
-      onText: (t) => { arm(limits.idle); onText(t); },
+      onText: (t) => { arm(limits.idle); if (t) onText(t); },
     });
   } catch (e) {
     throw timer.signal.aborted ? timer.signal.reason : e;
